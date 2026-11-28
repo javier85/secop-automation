@@ -762,11 +762,12 @@ def actualizar_parametros_globales_db(
     numero_proceso: str = None,
     observaciones: str = None,
     aplicar_a_items: bool = True,
+    precios_ya_incluyen_iva: bool = False, # NUEVO PARÁMETRO
 ) -> bool:
     """
     Actualiza en lote los parámetros globales de una cotización y recalcula
-    dinámicamente el precio de venta, subtotales e impuestos de todos sus ítems,
-    así como los totales generales (subtotal, IVA, total) en la base de datos.
+    dinámicamente el precio de venta, subtotales e impuestos de todos sus ítems.
+    Extrae el IVA de los costos base si precios_ya_incluyen_iva es True.
     """
     sql_get_cot = """
         SELECT margen_global, porcentaje_iva, tipo_cotizacion, numero_proceso, observaciones 
@@ -789,9 +790,11 @@ def actualizar_parametros_globales_db(
         WHERE cotizacion_id = %s;
     """
 
+    # SE AGREGÓ 'costo_unitario' PARA GUARDAR EL COSTO REAL SIN IVA
     sql_update_item = """
         UPDATE cotizacion_items
-        SET margen_porcentaje = %s,
+        SET costo_unitario = %s,
+            margen_porcentaje = %s,
             porcentaje_iva = %s,
             precio_venta_unitario = %s,
             subtotal_item = %s
@@ -819,9 +822,6 @@ def actualizar_parametros_globales_db(
                 p_iva = nuevo_iva if nuevo_iva is not None else float(row[1] or 19.0)
                 t_tipo = nuevo_tipo if nuevo_tipo is not None else row[2]
                 
-                # --- LÓGICA DE RESPALDO CORREGIDA ---
-                # Si numero_proceso es None (ej. desde el simulador), conserva row[3] de la BD.
-                # Si se pasa explícitamente una cadena, aplica .strip() o asigna None si viene vacía.
                 if numero_proceso is not None:
                     n_proc = numero_proceso.strip() if numero_proceso.strip() else None
                 else:
@@ -832,7 +832,7 @@ def actualizar_parametros_globales_db(
                 # 2. Actualizar el encabezado de la cotización
                 cur.execute(sql_update_cot_hdr, (t_tipo, n_proc, obs, m_global, p_iva, cotizacion_id))
 
-                # 3. Recalcular e ítems en lote si se solicita
+                # 3. Recalcular ítems en lote si se solicita
                 if aplicar_a_items:
                     cur.execute(sql_get_items, (cotizacion_id,))
                     items = cur.fetchall()
@@ -845,13 +845,18 @@ def actualizar_parametros_globales_db(
                         costo_u = float(costo_u or 0.0)
                         cant = float(cant or 0.0)
 
-                        # Recálculo de precio de venta: Costo / (1 - Margen%)
+                        # EXTRACCIÓN DE IVA: Si el valor ya lo traía, lo devolvemos a su base real
+                        if precios_ya_incluyen_iva and p_iva > 0:
+                            factor_iva = 1.0 + (p_iva / 100.0)
+                            costo_u = costo_u / factor_iva
+
+                        # Recálculo de precio de venta: Costo Base / (1 - Margen%)
                         f_divisor = 1.0 - (m_global / 100.0)
                         f_divisor = f_divisor if f_divisor > 0 else 0.01
                         p_venta_u = costo_u / f_divisor
                         subtotal_item = p_venta_u * cant
 
-                        # Tratamiento de IVA
+                        # Tratamiento de IVA del ítem
                         if str(trat_iva) == "Exento / Excluido (0%)":
                             iva_pct_item = 0.0
                         else:
@@ -859,9 +864,10 @@ def actualizar_parametros_globales_db(
 
                         monto_iva_item = subtotal_item * (iva_pct_item / 100.0)
 
+                        # Actualizamos también el costo_unitario (base real extraída)
                         cur.execute(
                             sql_update_item,
-                            (m_global, iva_pct_item, p_venta_u, subtotal_item, item_id),
+                            (costo_u, m_global, iva_pct_item, p_venta_u, subtotal_item, item_id),
                         )
 
                         subtotal_acum += subtotal_item
@@ -878,6 +884,7 @@ def actualizar_parametros_globales_db(
             conn.commit()
         return True
     except Exception as e:
+        import streamlit as st
         st.error(f"Error actualizando parámetros globales en la BD: {e}")
         return False
 

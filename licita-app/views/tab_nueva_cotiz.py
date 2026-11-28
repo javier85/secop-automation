@@ -2,6 +2,8 @@
 import pandas as pd
 import streamlit as st
 from database.cotizaciones_db import (
+    insertar_item_cotizacion,
+    buscar_items_globales,
     generar_numero_cotizacion,
     guardar_cotizacion,
 )

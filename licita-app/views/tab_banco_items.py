@@ -1,12 +1,10 @@
 import pandas as pd
 import streamlit as st
-
 from database.cotizaciones_db import (
     convertir_df_a_excel,
     guardar_cambios_bd,
-    obtener_banco_items,
+    buscar_items_globales,
 )
-
 
 def render_tab_banco_items():
     st.subheader("🔍 Banco de Ítems e Insumos Históricos")
@@ -31,8 +29,8 @@ def render_tab_banco_items():
             st.cache_data.clear()
             st.rerun()
 
-    # 2. Carga de datos desde PostgreSQL
-    df_items = obtener_banco_items(busqueda=query)
+    # 2. Carga de datos desde PostgreSQL utilizando la nueva consulta global
+    df_items = buscar_items_globales(query)
 
     if df_items.empty:
         st.warning(
@@ -43,40 +41,41 @@ def render_tab_banco_items():
 
     st.caption(f"Total de artículos encontrados: **{len(df_items)}**")
 
-    # 3. Tabla de Resultados e Interfaz Visual con Link Clickeable
+    # 3. Tabla de Resultados e Interfaz Visual con Link Clickeable ajustado a las nuevas columnas
     edited_df = st.data_editor(
         df_items,
         use_container_width=True,
         hide_index=True,
         num_rows="dynamic",
         key="editor_banco_items",
-        disabled=["ID", "Número del Proceso", "Valor Total", "Fecha Registro"],
+        # Deshabilitamos la edición de columnas que pertenecen a la tabla padre (cotizaciones) o claves primarias
+        disabled=["id", "cotizacion_id", "numero_cotizacion", "fecha_emision"],
         column_config={
-            "ID": st.column_config.NumberColumn("ID", disabled=True),
-            "Número del Proceso": st.column_config.TextColumn(
-                "Proceso / Licitación", disabled=True, width="medium"
+            "id": st.column_config.NumberColumn("ID", disabled=True),
+            "numero_cotizacion": st.column_config.TextColumn(
+                "N° Cotización", disabled=True, width="medium"
             ),
-            "Descripción": st.column_config.TextColumn(
+            "descripcion": st.column_config.TextColumn(
                 "Descripción", width="large"
             ),
-            "Unidad": st.column_config.TextColumn("Unidad", width="small"),
-            "Cantidad": st.column_config.NumberColumn(
-                "Cantidad", format="%d", min_value=1
+            "unidad_medida": st.column_config.TextColumn("Unidad", width="small"),
+            "cantidad": st.column_config.NumberColumn(
+                "Cantidad", format="%.2f", min_value=0.01
             ),
-            "Valor Unitario": st.column_config.NumberColumn(
-                "Valor Unitario", format="$ %,.2f", min_value=0.0
+            "costo_unitario": st.column_config.NumberColumn(
+                "Costo Unitario", format="$ %,.2f", min_value=0.0
             ),
-            "Valor Total": st.column_config.NumberColumn(
-                "Valor Total", format="$ %,.2f", disabled=True
+            "margen_porcentaje": st.column_config.NumberColumn(
+                "Margen (%)", format="%.2f %%", min_value=0.0
             ),
-            "Enlace / Proveedor": st.column_config.LinkColumn(
+            "enlace_referencia": st.column_config.LinkColumn(
                 "Enlace / Proveedor",
                 display_text="🔗 Abrir Enlace",
                 validate="^https?://.*",
                 width="medium",
             ),
-            "Fecha Registro": st.column_config.DatetimeColumn(
-                "Fecha", format="DD/MM/YYYY", disabled=True
+            "fecha_emision": st.column_config.DatetimeColumn(
+                "Fecha de Emisión", format="DD/MM/YYYY", disabled=True
             ),
         },
     )

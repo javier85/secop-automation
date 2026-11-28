@@ -3,6 +3,8 @@ import pandas as pd
 import streamlit as st
 
 from database.cotizaciones_db import (
+    insertar_item_cotizacion,
+    buscar_items_globales,
     actualizar_encabezado_cotizacion,
     actualizar_estado_cotizacion,
     actualizar_items_y_cotizacion_db,
@@ -147,7 +149,7 @@ def modal_editar_item(cot_id_sel, item_row, df_items):
             st.error("Error al guardar en la base de datos.")
 
 # ==============================================================================
-# MODAL NATIVO: EDICIÓN DE ENCABEZADO Y PARÁMETROS GLOBALES (ANCHO ESTÁNDAR)
+# MODAL NATIVO: EDICIÓN DE ENCABEZADO Y PARÁMETROS GLOBALES
 # ==============================================================================
 @st.dialog("📄 Modificar Parámetros Globales")
 def modal_editar_encabezado(cot_info, cot_id_sel):
@@ -181,19 +183,57 @@ def modal_editar_encabezado(cot_info, cot_id_sel):
             max_value=90.0,
             value=margen_actual,
             step=0.5,
-            help="Margen global aplicable en lote a los ítems de esta cotización"
+            help="Margen global por defecto para nuevos ítems"
         )
 
     with col_e3:
         iva_actual = float(cot_info.get("porcentaje_iva", 19.0)) if pd.notna(cot_info.get("porcentaje_iva")) else 19.0
-        nuevo_iva = st.number_input("IVA Global (%)", min_value=0.0, max_value=100.0, value=iva_actual, step=1.0)
+        
+        # Ampliamos las opciones para cubrir tus casos de uso
+        opciones_iva = {
+            "Excluido / Sin IVA (0%)": 0.0,
+            "Bienes/Serv. (5%)": 5.0,
+            "General (19%)": 19.0,
+            "Especial (21%)": 21.0
+        }
+        
+        # Por si en la base de datos hay un IVA histórico diferente (ej. 16%)
+        if iva_actual not in opciones_iva.values():
+            opciones_iva[f"Otro ({iva_actual}%)"] = iva_actual
+
+        label_iva_actual = next(key for key, val in opciones_iva.items() if val == iva_actual)
+
+        seleccion_iva = st.selectbox(
+            "IVA por Defecto",
+            options=list(opciones_iva.keys()),
+            index=list(opciones_iva.keys()).index(label_iva_actual),
+            help="IVA sugerido al crear nuevos ítems."
+        )
+        nuevo_iva = opciones_iva[seleccion_iva]
 
     nuevas_obs = st.text_area(
         "Observaciones / Términos",
         value=(cot_info["observaciones"] if pd.notna(cot_info["observaciones"]) else "")
     )
 
-    if st.button("💾 Guardar y Recomputar Lote Completo", type="primary", use_container_width=True):
+    st.markdown("---")
+    st.write("**⚙️ Controles de Cálculo para los Ítems**")
+    
+    # 1. Soluciona el descuadre de datos si ya traen IVA
+    precios_incluyen_iva = st.checkbox(
+        "✅ Los valores ingresados de los ítems YA incluyen IVA", 
+        value=True, 
+        help="Si está marcado, el sistema calculará la base restándole el IVA al valor ingresado (Base = Total / 1.XX)."
+    )
+    
+    # 2. Previene que te dañe ítems con IVAs distintos (5% vs 19%)
+    sobrescribir_items = st.checkbox(
+        "⚠️ Forzar este porcentaje de IVA a TODOS los ítems existentes", 
+        value=False, 
+        help="Déjalo desmarcado si manejas ítems con tarifas distintas (ej. unos al 5% y otros al 19%)."
+    )
+
+    if st.button("💾 Guardar Cambios", type="primary", use_container_width=True):
         exito = actualizar_parametros_globales_db(
             cotizacion_id=cot_id_sel,
             nuevo_margen=nuevo_margen,
@@ -201,10 +241,11 @@ def modal_editar_encabezado(cot_info, cot_id_sel):
             nuevo_tipo=nuevo_tipo,
             numero_proceso=nuevo_proc,
             observaciones=nuevas_obs,
-            aplicar_a_items=True
+            aplicar_a_items=sobrescribir_items,            # Pasa a ser controlado por el usuario
+            precios_ya_incluyen_iva=precios_incluyen_iva   # <--- Nuevo parámetro para tu función backend
         )
         if exito:
-            st.toast("✅ Parámetros globales actualizados y totales recalculados.", icon="🎉")
+            st.toast("✅ Parámetros guardados y totales calculados correctamente.", icon="🎉")
             st.rerun()
         else:
             st.error("Error al actualizar los parámetros en la base de datos.")
@@ -214,20 +255,66 @@ def modal_editar_encabezado(cot_info, cot_id_sel):
 # ==============================================================================
 @st.dialog("➕ Añadir Nuevo Ítem a la Cotización")
 def modal_agregar_item(cot_id_sel, cot_info):
-    desc_item = st.text_input("Descripción *")
+    st.markdown("##### 🔍 Buscar en historial de cotizaciones previas")
+    st.caption("Escribe una palabra clave para buscar ítems de otras cotizaciones. Si lo dejas vacío, puedes ingresar los datos manualmente.")
+    
+    # 1. Buscador histórico
+    busqueda_hist = st.text_input("Buscar ítem histórico (ej. Computador, Servidor...)", key="buscar_item_hist")
+    
+    # Variables por defecto para el formulario
+    desc_default = ""
+    unidad_default = "UNIDAD"
+    costo_default = 0.0
+    enlace_default = ""
+    
+    # 2. Lógica de sugerencias
+    if busqueda_hist.strip():
+        df_hist = buscar_items_globales(busqueda_hist)
+        
+        if not df_hist.empty:
+            # Crear diccionario para el selectbox mostrando la cotización origen y el costo
+            opciones = { 
+                f"{row['descripcion']} (Cot: {row['numero_cotizacion']} | Costo: ${row['costo_unitario']:,.2f})": row 
+                for _, row in df_hist.iterrows() 
+            }
+            
+            seleccion = st.selectbox(
+                "Selecciona un ítem encontrado:", 
+                ["-- Crear Ítem Manualmente --"] + list(opciones.keys()),
+                key="select_item_hist"
+            )
+            
+            if seleccion != "-- Crear Ítem Manualmente --":
+                row_sel = opciones[seleccion]
+                desc_default = str(row_sel["descripcion"])
+                unidad_default = str(row_sel["unidad_medida"])
+                costo_default = float(row_sel["costo_unitario"])
+                # Manejar el enlace de forma segura
+                enlace_default = str(row_sel["enlace_referencia"]) if pd.notna(row_sel["enlace_referencia"]) else ""
+        else:
+            st.info("No se encontraron ítems previos con esa búsqueda.")
+            
+    st.markdown("---")
+    st.markdown("##### 📝 Detalles del Ítem a Ingresar")
+    
+    # 3. Campos del formulario (se autocompletan si seleccionó del historial)
+    desc_item = st.text_area("Descripción *", value=desc_default, height=68)
     
     c1, c2 = st.columns(2)
     with c1:
         cant_item = st.number_input("Cantidad", min_value=0.01, value=1.00, step=1.00)
     with c2:
-        unidad_item = st.text_input("Unidad", value="UNIDAD")
+        unidad_item = st.text_input("Unidad", value=unidad_default)
 
     c3, c4 = st.columns(2)
     with c3:
-        costo_item = st.number_input("Costo Unitario Ingresado (COP)", min_value=0.0, value=0.0, step=1000.0)
+        costo_item = st.number_input("Costo Unitario (COP) *", min_value=0.0, value=costo_default, step=1000.0)
     with c4:
-        enlace_item = st.text_input("Enlace / Proveedor (Opcional)")
+        enlace_item = st.text_input("Enlace / Proveedor (Opcional)", value=enlace_default)
+        if enlace_item and enlace_item.startswith("http"):
+            st.markdown(f"[🔗 Abrir enlace para verificar precio actual]({enlace_item})")
 
+    # 4. Inserción en la base de datos
     if st.button("➕ Insertar Ítem en Cotización", type="primary", use_container_width=True):
         if not desc_item.strip():
             st.error("La descripción del ítem es obligatoria.")

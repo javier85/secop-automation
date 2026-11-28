@@ -29,6 +29,7 @@ from database.secop_db import (
     eliminar_licitacion_secop,
     guardar_licitacion_secop,
     registrar_auditoria_ia,
+    buscar_licitaciones_rapido,
 )
 from services.excel_service import generar_excel_licitaciones
 from services.filesystem_service import (
@@ -644,6 +645,10 @@ def render_tab_secop():
         query = st.text_input(
             "Buscar por Entidad, Objeto o Número de Proceso", key="search_secop"
         )
+        busqueda_inteligente = st.checkbox(
+            "🧠 Activar búsqueda inteligente (asocia palabras similares, sin importar orden)", 
+            value=False
+        )
 
     with col_f2:
         estados_disponibles = sorted(
@@ -684,12 +689,35 @@ def render_tab_secop():
     df_filtrado = df_lic.copy()
 
     if query.strip():
-        q_clean = query.strip().lower()
-        df_filtrado = df_filtrado[
-            df_filtrado["numero_proceso"].astype(str).str.lower().str.contains(q_clean)
-            | df_filtrado["entidad"].astype(str).str.lower().str.contains(q_clean)
-            | df_filtrado["objeto"].astype(str).str.lower().str.contains(q_clean)
-        ]
+        q_clean = query.strip()
+        
+        if busqueda_inteligente:
+            import re
+            # 1. Limpiamos caracteres especiales y tomamos palabras de más de 2 letras
+            palabras = [re.sub(r'[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ]', '', p) for p in q_clean.split() if len(p) > 2]
+            palabras = [p for p in palabras if p] # Remover vacíos
+            
+            if palabras:
+                # 2. Unimos con " | " (OR) para PostgreSQL FTS
+                claves_fts = " | ".join(palabras)
+                
+                # 3. Llamamos a tu base de datos
+                df_fts = buscar_licitaciones_rapido(claves_fts)
+                
+                # 4. Filtramos el DataFrame original usando los IDs que encontró Postgres
+                # Esto es clave para no perder el formato del semáforo ni del presupuesto
+                if not df_fts.empty:
+                    df_filtrado = df_filtrado[df_filtrado["id"].isin(df_fts["id"])]
+                else:
+                    df_filtrado = df_filtrado.iloc[0:0] # Devolver vacío si no hay coincidencias
+        else:
+            # Búsqueda normal exacta por texto
+            q_clean = q_clean.lower()
+            df_filtrado = df_filtrado[
+                df_filtrado["numero_proceso"].astype(str).str.lower().str.contains(q_clean)
+                | df_filtrado["entidad"].astype(str).str.lower().str.contains(q_clean)
+                | df_filtrado["objeto"].astype(str).str.lower().str.contains(q_clean)
+            ]
 
     if filtro_estado:
         df_filtrado = df_filtrado[
@@ -730,10 +758,10 @@ def render_tab_secop():
             "semaforo",
             "plazo_presentacion",
             "estado",
-            "ruta_windows",
             "Presupuesto (COP)",
             "entidad",
             "objeto",
+            "ruta_windows",
             "enlace_secop",
         ],
         column_config={
@@ -747,16 +775,16 @@ def render_tab_secop():
             "estado": st.column_config.SelectboxColumn(
                 "Estado", options=ESTADOS_LICITACION, width="medium"
             ),
+            "Presupuesto (COP)": st.column_config.TextColumn(
+                            "Presupuesto (COP)", width="medium"
+                        ),
+            "entidad": st.column_config.TextColumn("Entidad", width="medium"),
+            "objeto": st.column_config.TextColumn("Objeto", width="large"),
             "ruta_windows": st.column_config.TextColumn(
                 "Ruta Carpeta",
                 help="Doble clic o hover para copiar la ruta completa",
                 width="large",
             ),
-            "Presupuesto (COP)": st.column_config.TextColumn(
-                "Presupuesto (COP)", width="medium"
-            ),
-            "entidad": st.column_config.TextColumn("Entidad", width="medium"),
-            "objeto": st.column_config.TextColumn("Objeto", width="large"),
             "enlace_secop": st.column_config.LinkColumn(
                 "Enlace SECOP", width="medium"
             ),

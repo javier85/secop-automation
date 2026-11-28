@@ -7,6 +7,7 @@ import streamlit as st
 import pypdf
 import psycopg2
 
+
 from pathlib import Path
 from sqlalchemy import text
 from datetime import datetime
@@ -288,3 +289,24 @@ def registrar_auditoria_ia(numero_proceso: str, dictamen_completo: str = "", **k
             }
         )
     cargar_licitaciones.clear()  # Invalida la caché de Streamlit
+
+def buscar_licitaciones_rapido(palabras_clave: str):
+    """
+    Busca de forma nativa en PostgreSQL usando Full Text Search.
+    Las palabras_clave deben ir separadas por '|' para un OR lógico (ej: 'papelería | oficina | resmas')
+    """
+    engine = get_engine()
+    
+    # Esta consulta busca las raíces de las palabras y las ordena por qué tan bien coinciden
+    query = text("""
+        SELECT id, numero_proceso, entidad, objeto,
+               ts_rank(to_tsvector('spanish', objeto), to_tsquery('spanish', :claves)) AS relevancia
+        FROM public.licitaciones_secop
+        WHERE to_tsvector('spanish', objeto) @@ to_tsquery('spanish', :claves)
+        ORDER BY relevancia DESC
+        LIMIT 50;
+    """)
+    
+    with engine.connect() as conn:
+        df = pd.read_sql(query, conn, params={"claves": palabras_clave})
+        return df
