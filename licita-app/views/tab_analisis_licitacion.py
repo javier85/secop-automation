@@ -9,8 +9,10 @@ if str(ROOT_DIR) not in sys.path:
 from database.secop_db import cargar_licitaciones, registrar_auditoria_ia
 from services.ai_service import (
     analizar_licitacion_con_gesstionando,
+    extraer_texto_de_archivo,
     verificar_conexion_ollama,
 )
+from components.ollama_selector import render_selector_ollama
 
 
 def render_tab_analisis_licitacion():
@@ -31,11 +33,8 @@ def render_tab_analisis_licitacion():
     with col1:
         proceso_sel = st.selectbox("Asociar a Proceso Existente (Opcional)", opciones_proceso)
     with col2:
-        modelo_llm = st.selectbox(
-            "Modelo IA",
-            ["llama3.2", "llama3.1", "mistral", "gemma2"],
-            index=0,
-            disabled=not ollama_activo
+        ollama_activo, modelo_llm = render_selector_ollama(
+            key_prefix="analisis_licitacion"
         )
 
     archivos_cargados = st.file_uploader(

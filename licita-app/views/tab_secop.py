@@ -4,8 +4,6 @@ import re
 import subprocess
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
-
 from pathlib import Path
 from datetime import datetime, time
 from config import BASE_SECOP_DIR
@@ -37,6 +35,8 @@ from services.filesystem_service import (
     consolidar_documentos_licitacion,
 )
 from services.n8n_service import disparar_sincronizacion_secop
+from components.ollama_selector import render_selector_ollama
+import streamlit.components.v1 as components
 
 ESTADOS_LICITACION = [
     "EN EVALUACIÓN",
@@ -420,20 +420,17 @@ def mostrar_modal_licitacion(lic_data):
 
         # Configuración y Ejecución
         col_cfg1, col_cfg2 = st.columns([1, 2])
+
         with col_cfg1:
-            modelo_llm = st.selectbox(
-                "Modelo IA Motor",
-                ["llama3.2", "llama3.1", "mistral", "gemma2"],
-                index=0,
-                disabled=not ollama_activo,
-                key=f"mod_ia_{lic_data['id']}"
+            _, modelo_llm = render_selector_ollama(
+                key_prefix=f"auditoria_{lic_data['id']}"
             )
-            
+
             btn_ejecutar = st.button(
-                "🔍 Ejecutar Auditoría IA", 
-                type="primary", 
-                use_container_width=True, 
-                disabled=not ollama_activo or not ruta_carpeta_proceso, 
+                "🔍 Ejecutar Auditoría IA",
+                type="primary",
+                use_container_width=True,
+                disabled=not ollama_activo or not ruta_carpeta_proceso,
                 key=f"btn_auditoria_{lic_data['id']}"
             )
 

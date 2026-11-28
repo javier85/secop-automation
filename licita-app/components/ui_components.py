@@ -5,29 +5,13 @@ import platform
 import subprocess
 from pathlib import Path
 import streamlit as st
-import streamlit.components.v1 as components
+import streamlit.components.v1 as st_components
 
 from services.ai_service import verificar_conexion_ollama
 from utils.cotizacion_utils import OPCIONES_MARGEN, calcular_desglose_item
+from services.ai_service import verificar_conexion_ollama
 
 BASE_WINDOWS_SECOP = r"E:\OneDrive\Documentos\Empresa Puentes\Secop"
-
-
-def render_selector_ollama(key_prefix: str = "global"):
-    """Renderiza el estado del servicio de Ollama y el selector unificado de modelos IA."""
-    ollama_activo = verificar_conexion_ollama()
-    if not ollama_activo:
-        st.error("🔴 Servicio de Ollama desconectado. Inicie Ollama para realizar el análisis.")
-
-    modelo_llm = st.selectbox(
-        "Modelo IA",
-        ["llama3.2", "llama3.1", "mistral", "gemma2"],
-        index=0,
-        disabled=not ollama_activo,
-        key=f"sel_ollama_model_{key_prefix}"
-    )
-    return ollama_activo, modelo_llm
-
 
 def obtener_ruta_windows_completa(ruta: str) -> str:
     """Convierte cualquier ruta (Docker/Linux/Relativa) a la ruta absoluta de Windows."""
@@ -111,7 +95,7 @@ def componente_copiar_ruta(ruta: str):
     }}
     </script>
     """
-    components.html(html_code, height=55)
+    st_components.html(html_code, height=55)
 
 
 def render_formulario_item_cotizacion(key_prefix: str, iva_global_default: float = 19.0, margen_default_label: str = None):

@@ -12,13 +12,16 @@ from services.ai_service import (
     verificar_conexion_ollama,
 )
 from services.filesystem_service import crear_carpeta_licitacion
+from components.ollama_selector import render_selector_ollama
 
 
 def render_tab_ingesta_manual():
     st.subheader("📋 Ingesta Manual Asistida por IA (SECOP II)")
     st.caption("Extracción inteligente de pliegos y registro directo en PostgreSQL evitando bloqueos por CAPTCHA.")
 
-    ollama_activo = verificar_conexion_ollama()
+    ollama_activo, modelo_llm = render_selector_ollama(
+    key_prefix="ingesta_manual"
+)
 
     # Panel de Control UX
     col_input, col_info = st.columns([3, 2])
@@ -74,11 +77,10 @@ def render_tab_ingesta_manual():
 
             col_m1, col_m2 = st.columns(2)
             with col_m1:
-                modelo_llm = st.selectbox(
-                    "Modelo IA",
-                    ["llama3.2", "llama3.1", "mistral", "gemma2"],
-                    index=0,
-                    disabled=not ollama_activo,
+                st.text_input(
+                    "Modelo IA Seleccionado",
+                    value=modelo_llm,
+                    disabled=True,
                 )
 
             submitted = st.form_submit_button(

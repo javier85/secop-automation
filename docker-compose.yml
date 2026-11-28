@@ -104,12 +104,14 @@ services:
     ports:
       - "8501:8501"
     environment:
-      - DATABASE_URL=postgresql://licita_user:licita_pass@postgres:5432/licitaciones_db
-      - OLLAMA_URL=http://ollama:11434
-      - N8N_WEBHOOK_SECOP_URL=http://n8n:5678/webhook/sync-secop
-      - N8N_WEBHOOK_NOTIFICACION_URL=http://n8n:5678/webhook/notificar-cotizacion
-      - BASE_SECOP_DIR=/data/secop    # <--- Ruta interna dentro de Linux
-      - TZ=America/Bogota
+      DATABASE_URL: "postgresql://licita_user:licita_pass@postgres:5432/licitaciones_db"
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      DEFAULT_LLM_MODEL: "qwen2.5:7b-instruct-q4_K_M"
+      OLLAMA_TIMEOUT: "900"
+      N8N_WEBHOOK_SECOP_SYNC: "http://n8n:5678/webhook/sync-secop"
+      N8N_WEBHOOK_COTIZACION_CREADA: "http://n8n:5678/webhook/notificar-cotizacion"
+      BASE_SECOP_DIR: "/data/secop"
+      TZ: "America/Bogota"
     volumes:
       - ./licita-app:/app
       - ./documentos:/data/documentos
