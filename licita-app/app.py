@@ -21,6 +21,7 @@ from views import (
     tab_ingesta_manual,
     tab_nueva_cotiz,
     tab_secop,
+    tab_radar_secop,
     tab_analisis_licitacion,  # Contiene render_tab_analisis_licitacion
 )
 
@@ -53,15 +54,19 @@ if "vista_actual" not in st.session_state:
 with st.sidebar:
     st.markdown("### 🚀 Módulos Operativos")
 
-    if st.button("📌 1. Oportunidades SECOP", use_container_width=True, key="nav_mod_secop"):
+    if st.button("📊 1.🔎 Radar Nacional SECOP", use_container_width=True, key="nav_mod_radar"):
+        st.session_state["vista_actual"] = "radar"
+        st.rerun()
+
+    if st.button("📌 2. Oportunidades SECOP", use_container_width=True, key="nav_mod_secop"):
         st.session_state["vista_actual"] = "secop"
         st.rerun()
 
-    if st.button("⚡ 2. Centro de Cotización", use_container_width=True, key="nav_mod_cotiz"):
+    if st.button("⚡ 3. Centro de Cotización", use_container_width=True, key="nav_mod_cotiz"):
         st.session_state["vista_actual"] = "cotizacion"
         st.rerun()
 
-    if st.button("📊 3. Histórico y Control", use_container_width=True, key="nav_mod_historico"):
+    if st.button("📊 4. Histórico y Control", use_container_width=True, key="nav_mod_historico"):
         st.session_state["vista_actual"] = "historico"
         st.rerun()
 
@@ -95,7 +100,10 @@ with st.sidebar:
 # Renderizado por Módulos
 vista = st.session_state.get("vista_actual", "secop")
 
-if vista == "secop":
+if vista == "radar":
+    tab_radar_secop.render_tab_radar_secop()
+
+elif vista == "secop":
     # Se añade la 3ra pestaña correspondiente a la auditoría
     tab1, tab2, tab3 = st.tabs([
         "📋 Tablero de Licitaciones", 

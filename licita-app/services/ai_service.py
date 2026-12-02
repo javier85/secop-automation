@@ -39,33 +39,67 @@ def verificar_conexion_ollama() -> bool:
     except Exception:
         return False
 
+
 def consultar_ollama(
     prompt: str,
     model: str = DEFAULT_LLM_MODEL,
     system_prompt: str = "",
     temperature: float = 0.0,
 ) -> str:
-    """Envía una solicitud de generación de texto a la API de Ollama con parámetros optimizados."""
+    """Consulta Ollama con timeout controlado y manejo explícito de errores."""
+
     url = f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate"
+
     payload = {
         "model": model,
-        "prompt": f"{system_prompt}\n\n{prompt}" if system_prompt else prompt,
-        "system": system_prompt,
+        "prompt": prompt,
+        "format": "json",
         "stream": False,
         "options": {
-            "temperature": temperature,  # 0.0 para auditorías deterministas
+            "temperature": temperature,
             "num_predict": 4096,
-            "num_ctx": 16384,  # Ventana amplia para procesar pliegos extensos
+            "num_ctx": 8192,
         },
     }
 
+    if system_prompt:
+        payload["system"] = system_prompt
+
     try:
-        response = requests.post(url, json=payload, timeout=OLLAMA_TIMEOUT)
+        response = requests.post(
+            url,
+            json=payload,
+            timeout=(10, 300),
+        )
+
         response.raise_for_status()
         data = response.json()
-        return data.get("response", "").strip()
-    except Exception as e:
-        raise RuntimeError(f"Error en la comunicación con Ollama: {str(e)}")
+
+        if data.get("error"):
+            raise RuntimeError(str(data["error"]))
+
+        respuesta = data.get("response", "").strip()
+
+        if not respuesta:
+            raise ValueError("Ollama devolvió una respuesta vacía.")
+
+        return respuesta
+
+    except requests.exceptions.Timeout as e:
+        raise RuntimeError(
+            "Tiempo de espera agotado: Ollama no respondió "
+            "dentro del límite de 300 segundos."
+        ) from e
+
+    except requests.exceptions.RequestException as e:
+        raise RuntimeError(
+            f"Error HTTP en la comunicación con Ollama: {str(e)}"
+        ) from e
+
+    except (ValueError, json.JSONDecodeError) as e:
+        raise RuntimeError(
+            f"Ollama devolvió una respuesta JSON inválida: {str(e)}"
+        ) from e
 
 def parsear_monto_moneda(monto_str: str) -> float:
     """Convierte cadenas con formato numérico de moneda a float de forma segura."""
@@ -781,3 +815,25 @@ def extraer_texto_de_archivo(file_bytes: bytes, filename: str) -> str:
 
     texto_extraido += f"\n--- FIN DOCUMENTO: {filename} ---\n\n"
     return texto_extraido
+
+def ejecutar_auditoria_proceso(
+    numero_proceso: str,
+    ruta_expediente: str,
+    model: str = DEFAULT_LLM_MODEL,
+) -> dict:
+    """
+    Coordina las etapas de auditoría contractual.
+    No interpreta directamente los documentos.
+    No calcula requisitos por sí mismo.
+    """
+
+    # 1. Procesar expediente documental
+    # 2. Generar inventario de documentos
+    # 3. Interpretar pliego y condiciones
+    # 4. Construir matriz de evidencias
+    # 5. Evaluar requisitos disponibles
+    # 6. Consolidar hallazgos y limitaciones
+    # 7. Generar dictamen
+    # 8. Retornar resultado estructurado
+
+    return resultado

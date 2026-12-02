@@ -13,3 +13,4 @@ pypdf==4.1.0
 json-repair>=0.63.4
 pypdfium2==5.15.2
 pyarrow==20.0.0
+pytesseract==0.3.13

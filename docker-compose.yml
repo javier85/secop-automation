@@ -67,6 +67,10 @@ services:
       - "11434:11434"
     environment:
       - TZ=America/Bogota
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_MAX_QUEUE=2
+      - OLLAMA_KEEP_ALIVE=5m
     volumes:
       - ollama_data:/root/.ollama
     networks:

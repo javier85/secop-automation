@@ -1,0 +1,215 @@
+﻿def _dividir_en_bloques(
+    texto: str,
+    max_caracteres: int = 35000,
+    solapamiento: int = 2000,
+) -> list:
+    """Divide el expediente en bloques con solapamiento."""
+
+    if max_caracteres <= 0:
+        raise ValueError("El tamaño del bloque debe ser positivo.")
+
+    if solapamiento < 0 or solapamiento >= max_caracteres:
+        raise ValueError("El solapamiento no es válido.")
+
+    bloques = []
+    inicio = 0
+    longitud = len(texto)
+
+    while inicio < longitud:
+        fin = min(inicio + max_caracteres, longitud)
+
+        if fin < longitud:
+            corte = texto.rfind("\n", inicio + max_caracteres // 2, fin)
+            if corte > inicio:
+                fin = corte
+
+        bloque = texto[inicio:fin].strip()
+
+        if bloque:
+            bloques.append(bloque)
+
+        if fin >= longitud:
+            break
+
+        inicio = max(inicio + 1, fin - solapamiento)
+
+    return bloques
+
+
+def _consolidar_analisis_bloques(analisis_bloques: list) -> dict:
+    """Consolida resultados y elimina únicamente duplicados exactos."""
+
+    consolidado = _normalizar_analisis({})
+
+    for analisis in analisis_bloques:
+        if not isinstance(analisis, dict):
+            continue
+
+        for campo in ESTRUCTURA_ANALISIS:
+            elementos = analisis.get(campo, [])
+
+            if not isinstance(elementos, list):
+                continue
+
+            for elemento in elementos:
+                if not isinstance(elemento, dict):
+                    if elemento not in consolidado[campo]:
+                        consolidado[campo].append(elemento)
+                    continue
+
+                clave = tuple(
+                    str(elemento.get(k) or "").strip().lower()
+                    for k in (
+                        "documento_fuente",
+                        "pagina",
+                        "numeral",
+                        "nombre",
+                        "texto_soporte",
+                        "valor_exigido",
+                    )
+                )
+
+                duplicado = any(
+                    isinstance(existente, dict)
+                    and tuple(
+                        str(existente.get(k) or "").strip().lower()
+                        for k in (
+                            "documento_fuente",
+                            "pagina",
+                            "numeral",
+                            "nombre",
+                            "texto_soporte",
+                            "valor_exigido",
+                        )
+                    ) == clave
+                    for existente in consolidado[campo]
+                )
+
+                if not duplicado:
+                    consolidado[campo].append(elemento)
+
+    return consolidado
+
+
+def analizar_pliego(
+    texto_consolidado: str,
+    numero_proceso: str = "",
+    model: str = DEFAULT_LLM_MODEL,
+    max_caracteres: int = 35000,
+) -> dict:
+    """
+    Analiza el pliego por bloques y consolida sus resultados.
+    Registra los bloques fallidos y conserva los resultados parciales.
+    """
+
+    resultado = {
+        "estado": "PENDIENTE",
+        "numero_proceso": numero_proceso,
+        "analisis": _normalizar_analisis({}),
+        "matriz_requisitos": {"total": 0, "elementos": []},
+        "errores": [],
+        "limitaciones": [],
+        "bloques_procesados": 0,
+        "total_bloques": 0,
+    }
+
+    if not texto_consolidado or not texto_consolidado.strip():
+        resultado["estado"] = "SIN CONTENIDO"
+        resultado["errores"].append(
+            "No existe texto documental para analizar el pliego."
+        )
+        return resultado
+
+    try:
+        from services.ai_service import consultar_ollama
+
+        bloques = _dividir_en_bloques(
+            texto_consolidado,
+            max_caracteres=max_caracteres,
+            solapamiento=2000,
+        )
+
+        resultado["total_bloques"] = len(bloques)
+        analisis_bloques = []
+
+        for indice, bloque in enumerate(bloques, start=1):
+            try:
+                prompt = (
+                    PROMPT_ANALISIS_PLIEGO
+                    + "\n\nNUMERO DE PROCESO:\n"
+                    + str(numero_proceso)
+                    + f"\n\nBLOQUE DOCUMENTAL {indice} DE {len(bloques)}:\n"
+                    + "Analiza este fragmento como parte de un expediente "
+                    + "mayor. No supongas que constituye el documento completo."
+                    + "\n\nDOCUMENTACION:\n"
+                    + bloque
+                )
+
+                respuesta = consultar_ollama(
+                    prompt=prompt,
+                    model=model,
+                    system_prompt=(
+                        "Eres un experto en contratación estatal colombiana. "
+                        "Analiza exclusivamente la documentación suministrada "
+                        "y responde con JSON válido. No inventes referencias."
+                    ),
+                    temperature=0.1,
+                )
+
+                if not respuesta or not str(respuesta).strip():
+                    raise ValueError("El modelo no devolvió contenido.")
+
+                datos = json_repair.loads(
+                    _limpiar_respuesta_modelo(respuesta)
+                )
+
+                if not isinstance(datos, dict):
+                    raise ValueError(
+                        "La respuesta no contiene un objeto JSON."
+                    )
+
+                analisis_bloques.append(_normalizar_analisis(datos))
+                resultado["bloques_procesados"] += 1
+
+            except Exception as error_bloque:
+                resultado["errores"].append(
+                    f"Bloque {indice} de {len(bloques)}: {error_bloque}"
+                )
+
+        if analisis_bloques:
+            analisis = _consolidar_analisis_bloques(analisis_bloques)
+            resultado["analisis"] = analisis
+            resultado["matriz_requisitos"] = _normalizar_requisitos(
+                analisis
+            )
+
+        if resultado["bloques_procesados"] < resultado["total_bloques"]:
+            resultado["estado"] = "ANALIZADO CON LIMITACIONES"
+            resultado["limitaciones"].append(
+                "Hay bloques que no pudieron analizarse. "
+                "Los resultados son parciales y no exhaustivos."
+            )
+
+        elif resultado["matriz_requisitos"]["total"] == 0:
+            resultado["estado"] = "ANALIZADO CON LIMITACIONES"
+            resultado["limitaciones"].append(
+                "No se identificaron requisitos estructurados. "
+                "Debe revisarse la extracción documental."
+            )
+
+        else:
+            resultado["estado"] = "ANALIZADO"
+
+        if resultado["total_bloques"] > 1:
+            resultado["limitaciones"].append(
+                "El análisis por bloques no resuelve automáticamente "
+                "la vigencia ni la precedencia de las adendas."
+            )
+
+    except Exception as error:
+        resultado["estado"] = "ERROR"
+        resultado["errores"].append(
+            f"Error al analizar el pliego: {error}"
+        )
+
+    return resultado
