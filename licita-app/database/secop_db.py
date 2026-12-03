@@ -156,6 +156,26 @@ def cargar_licitaciones() -> pd.DataFrame:
     except Exception:
         return obtener_datos_ejemplo()
 
+def existe_licitacion_secop(numero_proceso: str) -> bool:
+    """Comprueba si un proceso SECOP ya está registrado en PostgreSQL."""
+    if not numero_proceso:
+        return False
+
+    query = text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM licitaciones_secop
+            WHERE numero_proceso = :numero
+        );
+    """)
+
+    with get_engine().connect() as conn:
+        return bool(
+            conn.execute(
+                query,
+                {"numero": str(numero_proceso).strip()},
+            ).scalar()
+        )
 
 def guardar_licitacion_secop(
     numero_proceso: str,

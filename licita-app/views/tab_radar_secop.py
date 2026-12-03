@@ -11,7 +11,11 @@ from services.secop_api import (
     consultar_oportunidades,
     consultar_opciones_filtro,
 )
-
+from database.secop_db import (
+    existe_licitacion_secop,
+    guardar_licitacion_secop,
+)
+from services.filesystem_service import crear_carpeta_licitacion
 
 @st.cache_data(ttl=900)
 def obtener_opciones_radar(campo, departamento=None):
@@ -1181,7 +1185,9 @@ def render_tab_radar_secop():
                 st.caption("Modalidad · Fase")
                 st.write(f"{modalidad} · {fase}")
 
-            col_espacio, col_detalle = st.columns([4, 1.5])
+            col_espacio, col_detalle, col_incorporar = st.columns(
+                [2.5, 1.5, 2.2]
+            )
 
             with col_detalle:
                 abrir_detalle = st.button(
@@ -1190,8 +1196,111 @@ def render_tab_radar_secop():
                     key=f"radar_detalle_{st.session_state['radar_version']}_{indice}_{numero}",
                 )
 
+            with col_incorporar:
+                incorporar = st.button(
+                    "📌 Incorporar al Tablero",
+                    use_container_width=True,
+                    key=f"radar_incorporar_{st.session_state['radar_version']}_{indice}_{numero}",
+                )
+
             if abrir_detalle:
                 mostrar_modal_oportunidad_radar(registro)
+
+            if incorporar:
+                try:
+                    numero_guardar = str(
+                        registro.get("numero_proceso")
+                        or datos.get("id_del_proceso")
+                        or ""
+                    ).strip()
+
+                    if not numero_guardar:
+                        st.error("No se puede incorporar: falta el número del proceso.")
+
+                    elif existe_licitacion_secop(numero_guardar):
+                        st.info(
+                            f"El proceso {numero_guardar} ya está registrado "
+                            "en el Tablero. No se modificó su información."
+                        )
+
+                    else:
+                        entidad_guardar = (
+                            registro.get("entidad")
+                            or datos.get("entidad")
+                            or ""
+                        )
+
+                        objeto_guardar = (
+                            registro.get("objeto")
+                            or datos.get("descripci_n_del_procedimiento")
+                            or datos.get("nombre_del_procedimiento")
+                            or ""
+                        )
+
+                        presupuesto_raw = (
+                            registro.get("presupuesto")
+                            or datos.get("precio_base")
+                            or 0
+                        )
+
+                        presupuesto_guardar = float(presupuesto_raw)
+
+                        fecha_raw = (
+                            registro.get("fecha_limite")
+                            or datos.get("fecha_de_recepcion_de")
+                            or ""
+                        )
+
+                        plazo_guardar = ""
+
+                        if fecha_raw:
+                            try:
+                                fecha_dt = datetime.fromisoformat(
+                                    str(fecha_raw).strip().replace(
+                                        "Z", "+00:00"
+                                    )
+                                )
+
+                                if fecha_dt.tzinfo is not None:
+                                    fecha_dt = fecha_dt.replace(tzinfo=None)
+
+                                plazo_guardar = fecha_dt.strftime(
+                                    "%Y-%m-%d %H:%M:%S"
+                                )
+
+                            except ValueError:
+                                plazo_guardar = (
+                                    str(fecha_raw)
+                                    .strip()
+                                    .replace("T", " ")
+                                    .split(".")[0]
+                                )
+
+                        carpeta_guardar = crear_carpeta_licitacion(
+                            numero_guardar
+                        )
+
+                        guardar_licitacion_secop(
+                            numero_proceso=numero_guardar,
+                            entidad=entidad_guardar,
+                            objeto=objeto_guardar,
+                            presupuesto=presupuesto_guardar,
+                            plazo_presentacion=plazo_guardar,
+                            estado="EN EVALUACIÓN",
+                            carpeta=carpeta_guardar,
+                            enlace_secop=obtener_url_secop(registro) or "",
+                            observaciones="Incorporado desde Radar Nacional SECOP",
+                        )
+
+                        st.success(
+                            f"Proceso {numero_guardar} incorporado "
+                            "correctamente al Tablero."
+                        )
+
+                except Exception as e:
+                    st.error(
+                        f"No fue posible incorporar el proceso: {e}"
+                    )
 
     # ---------------------------------------------------------   
     # 8. Paginador y controles de presentación
