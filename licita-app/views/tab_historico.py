@@ -22,11 +22,6 @@ OPCIONES_MARGEN = {
     f"{p}% Margen Real (÷ {1 - p/100:.2f})": p / 100.0 for p in range(0, 95, 5)
 }
 
-st.set_page_config(
-    page_title="Cotizador SECOP",
-    layout="centered"  # En lugar de layout="wide"
-)
-
 # ==============================================================================
 # MODAL NATIVO: CALCULADORA Y EDICIÓN AVANZADA DE ÍTEM (ANCHO ESTÁNDAR)
 # ==============================================================================
@@ -438,14 +433,14 @@ def render_editor_cotizacion(cot_id_sel, df_cot):
         """
         <style>
         .block-container {
-            max-width: 1152px !important; /* Equivalente a max-w-6xl en Tailwind */
+            max-width: 1280px !important;
             padding-left: 1.5rem !important;
             padding-right: 1.5rem !important;
             margin: 0 auto !important;
         }
         </style>
         """,
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
 
     if cot_match.empty:

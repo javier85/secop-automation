@@ -22,6 +22,7 @@ from views import (
     tab_nueva_cotiz,
     tab_secop,
     tab_radar_secop,
+    tab_perfiles_empresariales,
     tab_analisis_licitacion,  # Contiene render_tab_analisis_licitacion
 )
 
@@ -34,6 +35,25 @@ st.set_page_config(
     page_icon=APP_ICON,
     layout=APP_LAYOUT,
     initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+        .block-container {
+            padding-top: 2.35rem !important;
+            padding-bottom: 1.75rem !important;
+        }
+        [data-testid="stMetric"] {
+            padding: 0.45rem 0.65rem !important;
+        }
+        hr {
+            margin-top: 0.65rem !important;
+            margin-bottom: 0.65rem !important;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 # Inicialización de BD
@@ -54,7 +74,7 @@ if "vista_actual" not in st.session_state:
 with st.sidebar:
     st.markdown("### 🚀 Módulos Operativos")
 
-    if st.button("📊 1.🔎 Radar Nacional SECOP", use_container_width=True, key="nav_mod_radar"):
+    if st.button("🔎 1. Radar Nacional SECOP", use_container_width=True, key="nav_mod_radar"):
         st.session_state["vista_actual"] = "radar"
         st.rerun()
 
@@ -95,6 +115,14 @@ with st.sidebar:
                 else:
                     st.error(f"Error: {res_sync.get('error')}")
 
+        if st.button(
+            "🏢 Perfiles empresariales",
+            use_container_width=True,
+            key="nav_perfiles_empresariales",
+        ):
+            st.session_state["vista_actual"] = "perfiles"
+            st.rerun()
+
     st.caption("v3.0 • Orqidea Core")
 
 # Renderizado por Módulos
@@ -132,6 +160,9 @@ elif vista == "cotizacion":
 
 elif vista == "historico":
     tab_historico.render_tab_historico()
+
+elif vista == "perfiles":
+    tab_perfiles_empresariales.render_tab_perfiles_empresariales()
 
 else:
     st.session_state["vista_actual"] = "secop"

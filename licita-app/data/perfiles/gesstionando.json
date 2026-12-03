@@ -1,0 +1,279 @@
+{
+    "id": "gesstionando",
+    "nombre": "GESSTIONANDO S.A.S.",
+    "activo": true,
+    "lineas_negocio": [
+        {
+            "id": "sst",
+            "nombre": "Seguridad y Salud en el Trabajo",
+            "activa": true,
+            "terminos_genericos": [
+                "seguridad industrial"
+            ],
+            "palabras_clave": [
+                "SG-SST",
+                "Sistema de Gestión de Seguridad y Salud en el Trabajo",
+                "seguridad y salud en el trabajo",
+                "salud ocupacional",
+                "seguridad industrial",
+                "higiene industrial",
+                "medicina preventiva y del trabajo",
+                "gestión de riesgos laborales",
+                "matriz de peligros",
+                "evaluación de riesgos",
+                "vigilancia epidemiológica"
+            ],
+            "sinonimos": [
+                "prevención de riesgos laborales",
+                "prevención de accidentes de trabajo",
+                "gestión de seguridad laboral",
+                "protección de trabajadores",
+                "riesgos ocupacionales",
+                "programa de salud laboral"
+            ],
+            "exclusiones": [
+                "construcción de vías",
+                "pavimentación",
+                "obras de infraestructura",
+                "mantenimiento de carreteras"
+            ]
+        },
+        {
+            "id": "consultoria",
+            "nombre": "Consultoría y asesoría empresarial",
+            "activa": true,
+            "palabras_clave": [
+                "consultoría empresarial",
+                "consultoría organizacional",
+                "asesoría empresarial",
+                "asesoría administrativa",
+                "consultoría gerencial",
+                "gestión empresarial",
+                "fortalecimiento institucional",
+                "modernización administrativa",
+                "planeación estratégica",
+                "gestión por procesos",
+                "mejoramiento de procesos",
+                "optimización de procesos",
+                "reingeniería de procesos",
+                "estructuración organizacional",
+                "desarrollo organizacional",
+                "asistencia técnica empresarial",
+                "acompañamiento empresarial",
+                "estudios organizacionales"
+            ],
+            "sinonimos": [
+                "asesoramiento empresarial",
+                "acompañamiento institucional",
+                "asistencia administrativa",
+                "mejora continua",
+                "optimización organizacional",
+                "fortalecimiento organizacional",
+                "direccionamiento estratégico",
+                "gestión estratégica",
+                "transformación organizacional",
+                "diagnóstico empresarial"
+            ],
+            "exclusiones": [
+                "interventoría de obra civil",
+                "interventoría de construcción",
+                "construcción de infraestructura",
+                "pavimentación de vías",
+                "mantenimiento de carreteras",
+                "diseño estructural",
+                "estudios geotécnicos"
+            ]
+        },
+        {
+            "id": "capacitacion",
+            "nombre": "Capacitación y formación",
+            "activa": true,
+            "palabras_clave": [
+                "capacitación",
+                "formación",
+                "entrenamiento",
+                "programas de capacitación",
+                "jornadas de capacitación",
+                "talleres de formación",
+                "cursos de formación",
+                "educación no formal",
+                "desarrollo de competencias",
+                "formación laboral",
+                "capacitación empresarial",
+                "capacitación institucional",
+                "formación en seguridad y salud en el trabajo",
+                "capacitación en SG-SST",
+                "capacitación en seguridad industrial",
+                "formación en gestión empresarial",
+                "transferencia de conocimientos",
+                "sensibilización",
+                "inducción y reinducción"
+            ],
+            "sinonimos": [
+                "adiestramiento",
+                "instrucción",
+                "entrenamiento laboral",
+                "actualización de conocimientos",
+                "fortalecimiento de capacidades",
+                "desarrollo de habilidades",
+                "formación técnica",
+                "acompañamiento pedagógico",
+                "talleres educativos",
+                "seminarios",
+                "conferencias"
+            ],
+            "exclusiones": [
+                "suministro de alimentación escolar",
+                "servicio de transporte escolar",
+                "construcción de infraestructura educativa"
+            ]
+        },
+        {
+            "id": "ambiental_hseq",
+            "nombre": "Gestión ambiental y HSEQ",
+            "activa": true,
+            "terminos_genericos": [
+                "seguridad industrial"
+            ],
+            "palabras_clave": [
+                "gestión ambiental",
+                "asesoría ambiental",
+                "consultoría ambiental",
+                "sistema de gestión ambiental",
+                "gestión integral HSEQ",
+                "HSEQ",
+                "sistema integrado de gestión",
+                "auditoría ambiental",
+                "ISO 14001",
+                "ISO 45001",
+                "plan de manejo ambiental",
+                "plan de saneamiento ambiental",
+                "manejo de residuos",
+                "gestión de residuos",
+                "monitoreo ambiental",
+                "medición ambiental",
+                "evaluación de impacto ambiental",
+                "seguridad industrial"
+            ],
+            "sinonimos": [
+                "administración ambiental",
+                "acompañamiento ambiental",
+                "control ambiental",
+                "seguimiento ambiental",
+                "gestión de aspectos ambientales",
+                "sistemas integrados de calidad",
+                "gestión de calidad y seguridad",
+                "salud seguridad ambiente y calidad",
+                "sistema de gestión integrado",
+                "verificación de cumplimiento ambiental",
+                "evaluación de cumplimiento normativo",
+                "ISO 9001"
+            ],
+            "exclusiones": [
+                "construcción de alcantarillado",
+                "construcción de acueducto",
+                "pavimentación de vías",
+                "recolección de residuos ordinarios",
+                "transporte de residuos",
+                "suministro de combustible",
+                "construcción de plantas de tratamiento",
+                "obras de infraestructura ambiental"
+            ]
+        },
+        {
+            "id": "recursos_humanos_bpo",
+            "nombre": "Recursos humanos y BPO",
+            "activa": true,
+            "palabras_clave": [
+                "gestión del talento humano",
+                "administración de recursos humanos",
+                "consultoría de recursos humanos",
+                "selección de personal",
+                "reclutamiento de personal",
+                "evaluación de desempeño",
+                "bienestar laboral",
+                "desarrollo del talento humano",
+                "gestión de nómina",
+                "liquidación de nómina",
+                "administración de nómina",
+                "seguridad social",
+                "afiliaciones al sistema de seguridad social",
+                "outsourcing de recursos humanos",
+                "tercerización de procesos",
+                "BPO",
+                "servicios administrativos",
+                "apoyo a la gestión administrativa",
+                "gestión documental de personal"
+            ],
+            "sinonimos": [
+                "gestión humana",
+                "administración de personal",
+                "vinculación de personal",
+                "provisión de talento humano",
+                "evaluación de competencias laborales",
+                "desarrollo organizacional",
+                "servicios de apoyo administrativo",
+                "tercerización administrativa",
+                "externalización de servicios",
+                "operación de procesos administrativos",
+                "administración de personal tercerizada"
+            ],
+            "exclusiones": [
+                "vigilancia privada",
+                "servicios de escolta",
+                "transporte de pasajeros",
+                "suministro de alimentación",
+                "servicios de aseo y cafetería",
+                "obra civil",
+                "construcción de infraestructura"
+            ]
+        },
+        {
+            "id": "suministros",
+            "nombre": "Suministros y elementos de protección",
+            "activa": true,
+            "palabras_clave": [
+                "elementos de protección personal",
+                "EPP",
+                "equipos de protección personal",
+                "dotación de seguridad industrial",
+                "dotaciones laborales",
+                "ropa de trabajo",
+                "uniformes de trabajo",
+                "calzado de seguridad",
+                "botas de seguridad",
+                "cascos de seguridad",
+                "guantes de protección",
+                "gafas de seguridad",
+                "protección respiratoria",
+                "protección auditiva",
+                "arneses de seguridad",
+                "equipos para trabajo en alturas",
+                "extintores",
+                "señalización de seguridad industrial",
+                "botiquines de primeros auxilios",
+                "equipos de emergencia",
+                "suministros de seguridad industrial"
+            ],
+            "sinonimos": [
+                "elementos de seguridad laboral",
+                "implementos de protección",
+                "vestuario de protección",
+                "indumentaria industrial",
+                "equipamiento de seguridad",
+                "accesorios de protección personal",
+                "equipos de prevención de riesgos",
+                "dotación empresarial",
+                "implementos de seguridad industrial",
+                "materiales de primeros auxilios"
+            ],
+            "exclusiones": [
+                "suministro de alimentos",
+                "materiales de construcción",
+                "cemento y agregados",
+                "repuestos automotores",
+                "combustibles y lubricantes"
+            ]
+        }
+    ]
+}

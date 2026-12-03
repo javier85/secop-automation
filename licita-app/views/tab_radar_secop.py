@@ -1,53 +1,178 @@
 import json
 import streamlit as st
 import pandas as pd
+
 from datetime import datetime
+from services.matching_service import (
+    crear_contexto_matching,
+    evaluar_proceso,
+)
 from services.secop_api import (
     consultar_oportunidades,
     consultar_opciones_filtro,
 )
 
+
 @st.cache_data(ttl=900)
 def obtener_opciones_radar(campo, departamento=None):
     """Consulta y almacena temporalmente las opciones de los filtros."""
-
     resultado = consultar_opciones_filtro(
         campo,
         departamento=departamento,
     )
-
     if resultado["exito"]:
         return resultado["opciones"]
-
     return []
+
+def _escanear_oportunidades_identificadas(filtros):
+    """
+    Recorre las oportunidades SECOP por lotes de 50
+    y conserva únicamente las que coinciden con los perfiles.
+    """
+    contexto = crear_contexto_matching()
+    identificadas = []
+    offset = 0
+    total_escaneado = 0
+    total_general = None
+
+    while True:
+        resultado = consultar_oportunidades(
+            limite=50,
+            offset=offset,
+            orden="fecha_limite",
+            direccion="ASC",
+            filtros=filtros,
+            incluir_total=(offset == 0),
+        )
+
+        if not resultado.get("exito"):
+            return {
+                "exito": False,
+                "error": resultado.get("error") or "Error consultando SECOP II.",
+                "resultados": [],
+                "total_escaneado": total_escaneado,
+            }
+
+        if offset == 0:
+            total_general = resultado.get("total_general")
+
+        registros = resultado.get("registros", [])
+
+        if not registros:
+            break
+
+        for registro in registros:
+            datos = registro.get("datos_originales") or {}
+            proceso = dict(datos)
+            proceso.update(registro)
+
+            matching = evaluar_proceso(
+                proceso,
+                contexto=contexto,
+            )
+
+            if matching.get("coincide"):
+                identificadas.append({
+                    "registro": registro,
+                    "matching": matching,
+                })
+
+        total_escaneado += len(registros)
+        offset += len(registros)
+
+        if not resultado.get("hay_mas"):
+            break
+        
+    identificadas.sort(
+        key=lambda item: (
+            -max(
+                (
+                    perfil.get("puntuacion", 0)
+                    for perfil in item["matching"].get(
+                        "perfiles_coincidentes", []
+                    )
+                ),
+                default=0,
+            ),
+            (
+                item["registro"].get("fecha_limite")
+                or "9999-12-31"
+            ),
+        )
+    )
+
+    return {
+        "exito": True,
+        "error": None,
+        "resultados": identificadas,
+        "total_escaneado": total_escaneado,
+        "total_general": total_general,
+    }
+
+def _ordenar_identificadas(resultados, campo, direccion):
+    """Ordena las oportunidades identificadas por el campo seleccionado."""
+
+    def clave(item):
+        registro = item.get("registro", {})
+        matching = item.get("matching", {})
+
+        if campo == "relevancia":
+            return max(
+                (
+                    perfil.get("puntuacion", 0)
+                    for perfil in matching.get(
+                        "perfiles_coincidentes", []
+                    )
+                ),
+                default=0,
+            )
+
+        if campo == "presupuesto":
+            try:
+                return float(registro.get("presupuesto") or 0)
+            except (ValueError, TypeError):
+                return 0
+
+        if campo == "fecha_limite":
+            return registro.get("fecha_limite") or "9999-12-31"
+
+        if campo == "fecha_publicacion":
+            return registro.get("fecha_publicacion") or ""
+
+        campos = {
+            "entidad": "entidad",
+            "departamento": "departamento",
+            "municipio": "ciudad",
+            "modalidad": "modalidad",
+            "fase": "fase",
+        }
+
+        return str(
+            registro.get(campos.get(campo, ""), "") or ""
+        ).strip().lower()
+
+    return sorted(
+        resultados,
+        key=clave,
+        reverse=(direccion == "DESC"),
+    )
 
 def _cambiar_departamento_radar():
     """Limpia el municipio cuando cambia el departamento."""
-
     st.session_state["radar_filtro_municipio"] = ""
+
 
 def obtener_url_secop(registro):
     """Obtiene la URL oficial del registro original o normalizado."""
-
     datos_originales = registro.get("datos_originales") or {}
-
-    url = (
-        datos_originales.get("urlproceso")
-        or registro.get("url")
-    )
-
+    url = datos_originales.get("urlproceso") or registro.get("url")
     if isinstance(url, dict):
         url = url.get("url")
+    return url if isinstance(url, str) and url.startswith("https://") else None
 
-    return (
-        url
-        if isinstance(url, str) and url.startswith("https://")
-        else None
-    )
 
 def etiqueta_campo_secop(campo):
     """Traduce nombres técnicos de SECOP a etiquetas legibles."""
-
     etiquetas = {
         "entidad": "Entidad",
         "nit_entidad": "NIT de la entidad",
@@ -101,22 +226,19 @@ def etiqueta_campo_secop(campo):
         "nombre_de_la_unidad_de": "Nombre de la unidad",
         "ciudad_de_la_unidad_de": "Ciudad de la unidad",
     }
-
     if campo in etiquetas:
         return etiquetas[campo]
-
     return campo.replace("_", " ").capitalize()
+
 
 def valor_visible_secop(campo, valor):
     """Prepara valores para visualización sin alterar los datos originales."""
-
     if valor is None or valor == "":
         return "No informado"
 
     if isinstance(valor, (dict, list)):
         return json.dumps(valor, ensure_ascii=False, indent=2)
 
-    # Presentar las fechas en formato colombiano.
     if campo.startswith("fecha_") and isinstance(valor, str):
         try:
             fecha = datetime.fromisoformat(valor.replace("Z", "+00:00"))
@@ -126,10 +248,105 @@ def valor_visible_secop(campo, valor):
 
     return str(valor)
 
+
+def _inyectar_estilos_radar():
+    """Aplica estilos sobrios coherentes con el tema oscuro de la app."""
+    st.markdown(
+        """
+        <style>
+        .radar-header-card {
+            background: linear-gradient(135deg, rgba(30, 41, 59, 0.55), rgba(15, 23, 42, 0.75));
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 10px;
+            padding: 14px 18px;
+            margin-bottom: 12px;
+        }
+        .radar-title {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: #f8fafc;
+            margin: 0 0 4px 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .radar-subtitle {
+            font-size: 0.86rem;
+            color: #94a3b8;
+            margin: 0;
+        }
+        .radar-badge-source {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: #38bdf8;
+            background: rgba(56, 189, 248, 0.10);
+            border: 1px solid rgba(56, 189, 248, 0.28);
+            padding: 4px 10px;
+            border-radius: 999px;
+        }
+        .radar-pill-id {
+            display: inline-block;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: #e2e8f0;
+            background: #262c3a;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            padding: 2px 8px;
+            border-radius: 6px;
+        }
+        .radar-modal-surface {
+            background: rgba(20, 24, 33, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 10px;
+            padding: 10px 12px;
+            margin-bottom: 10px;
+        }
+        .radar-field-label {
+            display: inline-block;
+            font-size: 0.68rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 1px 6px;
+            border-radius: 4px;
+            margin-bottom: 3px;
+        }
+        .radar-field-label-key {
+            color: #fbbf24;
+            background: rgba(251, 191, 36, 0.12);
+            border: 1px solid rgba(251, 191, 36, 0.22);
+        }
+        .radar-field-label-normal {
+            color: #7dd3fc;
+            background: rgba(56, 189, 248, 0.09);
+            border: 1px solid rgba(56, 189, 248, 0.16);
+        }
+        .radar-field-value {
+            font-size: 0.85rem;
+            color: #f1f5f9;
+            line-height: 1.35;
+            overflow-wrap: anywhere;
+            max-width: 540px;
+        }
+        .radar-section-title {
+            font-size: 0.80rem;
+            font-weight: 700;
+            color: #cbd5e1;
+            margin: 8px 0 4px 2px;
+            letter-spacing: 0.01em;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
 @st.dialog("Detalle de oportunidad SECOP II", width="large")
 def mostrar_modal_oportunidad_radar(registro):
-    """Presenta la oportunidad de forma visual y conserva todos los campos originales."""
-
+    """Modal de detalle con estética limpia y lectura compacta."""
     datos = registro.get("datos_originales") or {}
 
     numero = (
@@ -137,227 +354,170 @@ def mostrar_modal_oportunidad_radar(registro):
         or registro.get("numero_proceso")
         or "Proceso sin identificador"
     )
-
     referencia = (
         datos.get("referencia_del_proceso")
         or registro.get("referencia")
         or "Sin referencia"
     )
 
-    st.subheader(numero)
-    st.caption(referencia)
-    st.divider()
+    st.markdown(
+        f"<div style='margin-bottom:8px;'>"
+        f"<span class='radar-pill-id'>{numero}</span> "
+        f"<span style='font-size:0.84rem;color:#94a3b8;margin-left:6px;'>· {referencia}</span>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
-    # Campos destacados: se presentan aquí y no se repiten en las secciones.
-    entidad = datos.get("entidad")
-    departamento = datos.get("departamento_entidad")
-    ciudad = datos.get("ciudad_entidad")
+    objeto = (
+        datos.get("descripci_n_del_procedimiento")
+        or datos.get("nombre_del_procedimiento")
+    )
     presupuesto = datos.get("precio_base")
-    objeto = datos.get("descripci_n_del_procedimiento")
-    if not objeto:
-        objeto = datos.get("nombre_del_procedimiento")
-    fecha_limite = (
-        datos.get("fecha_de_recepcion_de")
-        or registro.get("fecha_limite")
-    )
+    try:
+        presupuesto_txt = f"$ {float(presupuesto):,.0f}".replace(",", ".")
+    except (ValueError, TypeError):
+        presupuesto_txt = valor_visible_secop("precio_base", presupuesto)
 
-    col_entidad, col_ubicacion = st.columns(2)
-
-    with col_entidad:
-        st.caption("Entidad contratante")
-        st.markdown(f"**{valor_visible_secop('entidad', entidad)}**")
-
-    with col_ubicacion:
-        st.caption("Ubicación")
-        ubicacion = " · ".join(
-            str(v) for v in [ciudad, departamento] if v
+    ubicacion = (
+        " · ".join(
+            str(v)
+            for v in [datos.get("ciudad_entidad"), datos.get("departamento_entidad")]
+            if v
         )
-        st.markdown(f"**{ubicacion or 'No informada'}**")
-
-    col_presupuesto, col_modalidad, col_tipo = st.columns(3)
-
-    with col_presupuesto:
-        st.caption("Presupuesto oficial")
-        try:
-            presupuesto_num = float(presupuesto)
-            presupuesto_texto = (
-                f"$ {presupuesto_num:,.0f}".replace(",", ".")
-            )
-        except (ValueError, TypeError):
-            presupuesto_texto = valor_visible_secop(
-                "precio_base", presupuesto
-            )
-        st.markdown(f"**{presupuesto_texto}**")
-
-    st.divider()
-
-    fecha_texto = valor_visible_secop(
+        or "No informada"
+    )
+    fecha_limite_txt = valor_visible_secop(
         "fecha_de_recepcion_de",
-        fecha_limite,
+        datos.get("fecha_de_recepcion_de") or registro.get("fecha_limite"),
+    )
+    estado_txt = valor_visible_secop(
+        "estado_del_procedimiento",
+        datos.get("estado_del_procedimiento") or datos.get("estado_resumen"),
     )
 
-    st.metric(
-        "🗓️ FECHA LÍMITE DE PRESENTACIÓN DE OFERTAS",
-        fecha_texto,
-        border=True,
+    def _item(titulo, valor, clave=False):
+        val = "No definido" if valor in (None, "") else str(valor).strip()
+        badge_cls = "radar-field-label-key" if clave else "radar-field-label-normal"
+        peso_v = "600" if clave else "400"
+        return (
+            f"<div style='padding:5px 6px;border-bottom:1px solid rgba(148,163,184,0.12);'>"
+            f"<span class='radar-field-label {badge_cls}'>{titulo}</span>"
+            f"<div class='radar-field-value' style='font-weight:{peso_v};'>{val}</div>"
+            f"</div>"
+        )
+
+    st.markdown(
+        "<div class='radar-modal-surface' style='display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;'>"
+        + _item("Entidad contratante", valor_visible_secop("entidad", datos.get("entidad")), clave=True)
+        + _item("Ubicación", ubicacion, clave=True)
+        + _item("Presupuesto oficial", presupuesto_txt, clave=True)
+        + _item("Fecha límite ofertas", fecha_limite_txt, clave=True)
+        + _item("Estado del proceso", estado_txt, clave=True)
+        + _item("Modalidad", valor_visible_secop("modalidad_de_contratacion", datos.get("modalidad_de_contratacion")))
+        + _item("Tipo de contrato", valor_visible_secop("tipo_de_contrato", datos.get("tipo_de_contrato")))
+        + _item("Fase", valor_visible_secop("fase", datos.get("fase")))
+        + (
+            _item(
+                "Objeto contractual",
+                valor_visible_secop("descripci_n_del_procedimiento", objeto),
+                clave=True,
+            )
+            if objeto
+            else ""
+        )
+        + (
+            _item(
+                "Referencia",
+                referencia,
+            )
+            if objeto
+            else ""
+        )
+        + "</div>",
+        unsafe_allow_html=True,
     )
 
-    with col_modalidad:
-        st.caption("Modalidad")
-        st.markdown(
-            f"**{valor_visible_secop('modalidad_de_contratacion', datos.get('modalidad_de_contratacion'))}**"
-        )
-
-    with col_tipo:
-        st.caption("Tipo de contrato")
-        st.markdown(
-            f"**{valor_visible_secop('tipo_de_contrato', datos.get('tipo_de_contrato'))}**"
-        )
-
-    if objeto:
-        st.divider()
-        st.markdown("**Objeto contractual**")
-        st.write(valor_visible_secop("descripci_n_del_procedimiento", objeto))
-
-    st.divider()
-
-    # Organización de los campos originales.
     secciones = {
         "Identificación y entidad": [
-            "nit_entidad",
-            "codigo_entidad",
-            "ordenentidad",
-            "entidad_centralizada",
-            "ppi",
-            "id_del_portafolio",
-            "nombre_de_la_unidad_de",
-            "ciudad_de_la_unidad_de",
+            "nit_entidad", "codigo_entidad", "ordenentidad", "entidad_centralizada",
+            "ppi", "id_del_portafolio", "nombre_de_la_unidad_de", "ciudad_de_la_unidad_de",
         ],
         "Condiciones contractuales": [
-            "justificaci_n_modalidad_de",
-            "subtipo_de_contrato",
-            "duracion",
-            "unidad_de_duracion",
-            "codigo_principal_de_categoria",
-            "categorias_adicionales",
+            "justificaci_n_modalidad_de", "subtipo_de_contrato", "duracion",
+            "unidad_de_duracion", "codigo_principal_de_categoria", "categorias_adicionales",
         ],
         "Fechas y estado del proceso": [
-            "fecha_de_publicacion_del",
-            "fecha_de_publicacion_fase_3",
-            "fecha_de_ultima_publicaci",
-            "fecha_de_recepcion_de",
-            "fase",
-            "estado_del_procedimiento",
-            "estado_resumen",
-            "estado_de_apertura_del_proceso",
-            "id_estado_del_procedimiento",
+            "fecha_de_publicacion_del", "fecha_de_publicacion_fase_3", "fecha_de_ultima_publicaci",
+            "fecha_de_recepcion_de", "fase", "estado_del_procedimiento", "estado_resumen",
+            "estado_de_apertura_del_proceso", "id_estado_del_procedimiento",
         ],
         "Participación y competencia": [
-            "proveedores_con_invitacion",
-            "proveedores_invitados",
-            "proveedores_que_manifestaron",
-            "proveedores_unicos_con",
-            "respuestas_externas",
-            "respuestas_al_procedimiento",
-            "conteo_de_respuestas_a_ofertas",
-            "numero_de_lotes",
-            "visualizaciones_del",
+            "proveedores_con_invitacion", "proveedores_invitados", "proveedores_que_manifestaron",
+            "proveedores_unicos_con", "respuestas_externas", "respuestas_al_procedimiento",
+            "conteo_de_respuestas_a_ofertas", "numero_de_lotes", "visualizaciones_del",
         ],
         "Adjudicación y proveedor": [
-            "adjudicado",
-            "id_adjudicacion",
-            "id_contrato",
-            "nombre_del_proveedor",
-            "nit_del_proveedor_adjudicado",
-            "codigo_proveedor",
-            "departamento_proveedor",
-            "ciudad_proveedor",
-            "nombre_del_adjudicador",
-            "valor_total_adjudicacion",
+            "adjudicado", "id_adjudicacion", "id_contrato", "nombre_del_proveedor",
+            "nit_del_proveedor_adjudicado", "codigo_proveedor", "departamento_proveedor",
+            "ciudad_proveedor", "nombre_del_adjudicador", "valor_total_adjudicacion",
         ],
     }
 
-    # Estos campos ya se presentaron en la cabecera o en el bloque destacado.
     campos_destacados = {
-        "id_del_proceso",
-        "referencia_del_proceso",
-        "urlproceso",
-        "entidad",
-        "departamento_entidad",
-        "ciudad_entidad",
-        "precio_base",
-        "fecha_de_recepcion_de",
-        "descripci_n_del_procedimiento",
-        "nombre_del_procedimiento",
-        "modalidad_de_contratacion",
-        "tipo_de_contrato",
+        "id_del_proceso", "referencia_del_proceso", "urlproceso", "entidad",
+        "departamento_entidad", "ciudad_entidad", "precio_base", "fecha_de_recepcion_de",
+        "descripci_n_del_procedimiento", "nombre_del_procedimiento",
+        "modalidad_de_contratacion", "tipo_de_contrato", "fase",
+        "estado_del_procedimiento", "estado_resumen",
     }
-
     campos_mostrados = set(campos_destacados)
 
     for titulo, campos_seccion in secciones.items():
-        campos_disponibles = [
-            campo for campo in campos_seccion
-            if campo in datos and campo not in campos_mostrados
-        ]
-
-        if not campos_disponibles:
+        disponibles = [c for c in campos_seccion if c in datos and c not in campos_mostrados]
+        if not disponibles:
             continue
 
-        st.markdown(f"#### {titulo}")
+        celdas = "".join(
+            _item(etiqueta_campo_secop(c), valor_visible_secop(c, datos[c]))
+            for c in disponibles
+        )
+        for c in disponibles:
+            campos_mostrados.add(c)
 
-        col1, col2 = st.columns(2)
+        st.markdown(
+            f"<div class='radar-section-title'>{titulo}</div>"
+            f"<div class='radar-modal-surface' style='display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding:6px 10px;'>"
+            f"{celdas}</div>",
+            unsafe_allow_html=True,
+        )
 
-        for indice, campo in enumerate(campos_disponibles):
-            columna = col1 if indice % 2 == 0 else col2
-
-            with columna:
-                st.caption(etiqueta_campo_secop(campo))
-                st.write(valor_visible_secop(campo, datos[campo]))
-
-            campos_mostrados.add(campo)
-
-    # Cualquier campo nuevo o no contemplado en las secciones anteriores.
-    campos_adicionales = [
-        (campo, valor)
-        for campo, valor in datos.items()
-        if campo not in campos_mostrados
-    ]
-
-    if campos_adicionales:
-        st.markdown("#### Otros datos SECOP II")
-
-        col1, col2 = st.columns(2)
-
-        for indice, (campo, valor) in enumerate(campos_adicionales):
-            columna = col1 if indice % 2 == 0 else col2
-
-            with columna:
-                st.caption(etiqueta_campo_secop(campo))
-                st.write(valor_visible_secop(campo, valor))
-
-    # Enlace oficial SECOP II.
-    st.divider()
+    adicionales = [(c, v) for c, v in datos.items() if c not in campos_mostrados]
+    if adicionales:
+        celdas_extra = "".join(
+            _item(etiqueta_campo_secop(c), valor_visible_secop(c, v))
+            for c, v in adicionales
+        )
+        st.markdown(
+            "<div class='radar-section-title'>Otros datos SECOP II</div>"
+            "<div class='radar-modal-surface' style='display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding:6px 10px;'>"
+            f"{celdas_extra}</div>",
+            unsafe_allow_html=True,
+        )
 
     url = obtener_url_secop(registro)
-
     if url:
-        st.link_button(
-            "🌐 Abrir proceso oficial en SECOP II",
-            url,
-            use_container_width=True,
-        )
+        st.link_button("🌐 Abrir proceso oficial en SECOP II", url, use_container_width=True)
     else:
-        st.warning(
-            "Este registro no contiene un enlace oficial disponible."
-        )
+        st.warning("Este registro no contiene un enlace oficial disponible.")
 
 def _reiniciar_pagina_radar():
     st.session_state["radar_pagina_actual"] = 0
 
+def _reiniciar_pagina_identificadas():
+    st.session_state["radar_identificadas_pagina"] = 0
+
 def _limpiar_filtros_radar():
     """Restablece los filtros y la consulta del Radar."""
-
     claves = [
         "radar_filtro_departamento",
         "radar_filtro_municipio",
@@ -371,40 +531,57 @@ def _limpiar_filtros_radar():
 
     for clave in claves:
         st.session_state[clave] = (
-            None if "presupuesto" in clave or "fecha_" in clave
-            else ""
+            None if "presupuesto" in clave or "fecha_" in clave else ""
         )
 
     st.session_state["radar_filtros_aplicados"] = {}
     st.session_state["radar_total_resultados"] = None
+    st.session_state["radar_oportunidades_identificadas"] = []
+    st.session_state["radar_identificadas_version"] = None
+    st.session_state["radar_identificadas_filtros"] = None
+    st.session_state["radar_escaneo_identificadas_completo"] = False
 
     if st.session_state["radar_consulta_activa"]:
         st.session_state["radar_paginas"] = {}
         st.session_state["radar_pagina_actual"] = 0
         st.session_state["radar_version"] += 1
 
+
 def render_tab_radar_secop():
+    _inyectar_estilos_radar()
 
-    st.title("🔎 Radar Nacional SECOP")
-
-    st.caption(
-        "Exploración de oportunidades de contratación pública "
-        "en SECOP II · Datos Abiertos Colombia."
+    st.markdown(
+        """
+        <div class="radar-header-card">
+            <div class="radar-title">🔎 Radar Nacional SECOP</div>
+            <p class="radar-subtitle">
+                Exploración de oportunidades de contratación pública en SECOP II · Datos Abiertos Colombia.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
     # ---------------------------------------------------------
     # 1. Estado temporal de la sesión
     # ---------------------------------------------------------
-
     estado_inicial = {
         "radar_paginas": {},
         "radar_total_resultados": None,
         "radar_pagina_actual": 0,
         "radar_consulta_activa": False,
         "radar_version": 0,
+        "radar_oportunidades_identificadas": [],
+        "radar_identificadas_version": None,
+        "radar_identificadas_filtros": None,
+        "radar_escaneo_identificadas_completo": False,
+        "radar_identificadas_pagina": 0,
+        "radar_identificadas_tamano_pagina": 10,
         "radar_tamano_pagina": 10,
         "radar_orden": "fecha_limite",
         "radar_direccion": "ASC",
+        "radar_identificadas_orden": "relevancia",
+        "radar_identificadas_direccion": "DESC",
         "radar_filtros_aplicados": {},
         "radar_filtro_departamento": "",
         "radar_filtro_municipio": "",
@@ -420,24 +597,38 @@ def render_tab_radar_secop():
         if clave not in st.session_state:
             st.session_state[clave] = valor
 
-
     # ---------------------------------------------------------
-    # 2. Encabezado y consulta
+    # 2. Barra superior compacta: consulta + resumen de filtros
     # ---------------------------------------------------------
-
-    col_consultar, col_fuente = st.columns([1, 3])
+    col_consultar, col_resumen = st.columns([1.3, 3.7], vertical_alignment="center")
 
     with col_consultar:
         consultar = st.button(
             "🔄 Consultar SECOP II",
             type="primary",
             use_container_width=True,
+            key="btn_consultar_radar",
         )
 
-    with col_fuente:
-        st.caption(
-            "Fuente oficial · Colombia Compra Eficiente / Datos Abiertos"
-        )
+    with col_resumen:
+        filtros_activos = st.session_state.get("radar_filtros_aplicados", {})
+        if filtros_activos:
+            etiquetas = [
+                f"<span class='radar-pill-id'>{k.replace('_', ' ').capitalize()}: {v}</span>"
+                for k, v in filtros_activos.items()
+            ]
+            st.markdown(
+                "<div style='display:flex;flex-wrap:wrap;gap:6px;align-items:center;'>"
+                "<span style='font-size:0.8rem;color:#94a3b8;'>Filtros activos:</span> "
+                + "".join(etiquetas)
+                + "</div>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                "<span class='radar-badge-source'>● SECOP II · Colombia Compra Eficiente</span>",
+                unsafe_allow_html=True,
+            )
 
     if consultar:
         st.session_state["radar_paginas"] = {}
@@ -446,46 +637,28 @@ def render_tab_radar_secop():
         st.session_state["radar_consulta_activa"] = True
         st.session_state["radar_version"] += 1
 
-    # ---------------------------------------------------------
-    # 3. Filtros de búsqueda
-    # ---------------------------------------------------------
+        st.session_state["radar_oportunidades_identificadas"] = []
+        st.session_state["radar_identificadas_version"] = None
+        st.session_state["radar_identificadas_filtros"] = None
+        st.session_state["radar_escaneo_identificadas_completo"] = False
 
-    departamentos = [
-        "",
-        *obtener_opciones_radar("departamento"),
-    ]
-
+    # ---------------------------------------------------------
+    # 3. Filtros plegables (cuadrícula compacta en 4 columnas)
+    # ---------------------------------------------------------
+    departamentos = ["", *obtener_opciones_radar("departamento")]
     departamento = st.session_state["radar_filtro_departamento"]
+    municipios = (
+        ["", *obtener_opciones_radar("municipio", departamento)]
+        if departamento
+        else [""]
+    )
+    modalidades = ["", *obtener_opciones_radar("modalidad")]
+    tipos_contrato = ["", *obtener_opciones_radar("tipo_contrato")]
+    fases = ["", *obtener_opciones_radar("fase")]
 
-    municipios = [
-        "",
-        *obtener_opciones_radar("municipio", departamento)
-    ] if departamento else [""]
-
-    modalidades = [
-        "",
-        *obtener_opciones_radar("modalidad"),
-    ]
-
-    tipos_contrato = [
-        "",
-        *obtener_opciones_radar("tipo_contrato"),
-    ]
-
-    fases = [
-        "",
-        *obtener_opciones_radar("fase"),
-    ]
-
-    with st.container(border=True):
-
-        st.markdown("**Filtros de búsqueda**")
-
-        st.markdown("**Ubicación**")
-
-        col_departamento, col_municipio = st.columns(2)
-
-        with col_departamento:
+    with st.expander("🎛️ Filtros de búsqueda", expanded=False):
+        f1_c1, f1_c2, f1_c3, f1_c4 = st.columns(4)
+        with f1_c1:
             st.selectbox(
                 "Departamento",
                 options=departamentos,
@@ -493,8 +666,7 @@ def render_tab_radar_secop():
                 key="radar_filtro_departamento",
                 on_change=_cambiar_departamento_radar,
             )
-
-        with col_municipio:
+        with f1_c2:
             st.selectbox(
                 "Municipio",
                 options=municipios,
@@ -502,20 +674,14 @@ def render_tab_radar_secop():
                 key="radar_filtro_municipio",
                 disabled=not departamento,
             )
-
-        st.markdown("**Características del proceso**")
-
-        col_modalidad, col_tipo, col_fase = st.columns(3)
-
-        with col_modalidad:
+        with f1_c3:
             st.selectbox(
                 "Modalidad",
                 options=modalidades,
                 format_func=lambda x: x or "Todas",
                 key="radar_filtro_modalidad",
             )
-
-        with col_tipo:
+        with f1_c4:
             st.selectbox(
                 "Tipo de contrato",
                 options=tipos_contrato,
@@ -523,39 +689,33 @@ def render_tab_radar_secop():
                 key="radar_filtro_tipo_contrato",
             )
 
-        with col_fase:
+        f2_c1, f2_c2, f2_c3, f2_c4 = st.columns(4)
+        with f2_c1:
             st.selectbox(
                 "Fase del proceso",
                 options=fases,
                 format_func=lambda x: x or "Todas",
                 key="radar_filtro_fase",
             )
-
-        st.markdown("**Presupuesto y publicación**")
-
-        col_minimo, col_maximo, col_publicacion = st.columns(3)
-
-        with col_minimo:
+        with f2_c2:
             st.number_input(
-                "Presupuesto mínimo",
+                "Presupuesto mín.",
                 min_value=0.0,
                 value=None,
                 step=1000000.0,
                 format="%.0f",
                 key="radar_filtro_presupuesto_minimo",
             )
-
-        with col_maximo:
+        with f2_c3:
             st.number_input(
-                "Presupuesto máximo",
+                "Presupuesto máx.",
                 min_value=0.0,
                 value=None,
                 step=1000000.0,
                 format="%.0f",
                 key="radar_filtro_presupuesto_maximo",
             )
-
-        with col_publicacion:
+        with f2_c4:
             st.date_input(
                 "Publicado desde",
                 value=None,
@@ -563,45 +723,33 @@ def render_tab_radar_secop():
                 key="radar_filtro_fecha_publicacion_desde",
             )
 
-        col_aplicar, col_limpiar = st.columns([1, 1])
-
-        with col_aplicar:
+        _, _, col_ap, col_li = st.columns([2.2, 1.8, 1, 1], vertical_alignment="center")
+        with col_ap:
             aplicar = st.button(
-                "Aplicar filtros",
+                "Aplicar",
                 type="primary",
                 use_container_width=True,
+                key="btn_aplicar_filtros_radar",
             )
-
-        with col_limpiar:
+        with col_li:
             st.button(
                 "Limpiar",
                 use_container_width=True,
                 on_click=_limpiar_filtros_radar,
+                key="btn_limpiar_filtros_radar",
             )
 
     if aplicar:
-
-        presupuesto_minimo = st.session_state[
-            "radar_filtro_presupuesto_minimo"
-        ]
-
-        presupuesto_maximo = st.session_state[
-            "radar_filtro_presupuesto_maximo"
-        ]
-
-        fecha_publicacion_desde = st.session_state[
-            "radar_filtro_fecha_publicacion_desde"
-        ]
+        presupuesto_minimo = st.session_state["radar_filtro_presupuesto_minimo"]
+        presupuesto_maximo = st.session_state["radar_filtro_presupuesto_maximo"]
+        fecha_publicacion_desde = st.session_state["radar_filtro_fecha_publicacion_desde"]
 
         if (
             presupuesto_minimo is not None
             and presupuesto_maximo is not None
             and presupuesto_minimo > presupuesto_maximo
         ):
-            st.error(
-                "El presupuesto mínimo no puede superar el máximo."
-            )
-
+            st.error("El presupuesto mínimo no puede superar el máximo.")
         else:
             filtros = {
                 "departamento": st.session_state["radar_filtro_departamento"],
@@ -619,282 +767,489 @@ def render_tab_radar_secop():
                 for clave, valor in filtros.items()
                 if valor not in (None, "")
             }
-
             st.session_state["radar_total_resultados"] = None
             st.session_state["radar_paginas"] = {}
             st.session_state["radar_pagina_actual"] = 0
             st.session_state["radar_consulta_activa"] = True
             st.session_state["radar_version"] += 1
+            st.session_state["radar_oportunidades_identificadas"] = []
+            st.session_state["radar_identificadas_version"] = None
+            st.session_state["radar_identificadas_filtros"] = None
+            st.session_state["radar_escaneo_identificadas_completo"] = False
+        
+    st.divider()
 
-    # ---------------------------------------------------------
-    # 3. Recuperar configuración de consulta
-    # ---------------------------------------------------------
-
-    tamano_pagina = st.session_state["radar_tamano_pagina"]
-    pagina_actual = st.session_state["radar_pagina_actual"]
-    orden = st.session_state["radar_orden"]
-    direccion = st.session_state["radar_direccion"]
-
-    offset = pagina_actual * tamano_pagina
-
-    filtros_aplicados = st.session_state["radar_filtros_aplicados"]
-
-    clave_pagina = (
-        pagina_actual,
-        tamano_pagina,
-        orden,
-        direccion,
-        tuple(sorted(filtros_aplicados.items())),
+    vista_radar = st.radio(
+        "Vista de oportunidades",
+        options=["Todas las oportunidades", "Oportunidades identificadas"],
+        horizontal=True,
+        key="radar_vista",
     )
+    
+    if vista_radar == "Oportunidades identificadas":
 
-    paginas = st.session_state["radar_paginas"]
+        filtros_escaneo = st.session_state["radar_filtros_aplicados"]
+        clave_filtros = tuple(sorted(filtros_escaneo.items()))
+        version_actual = st.session_state["radar_version"]
 
-    # ---------------------------------------------------------
-    # 4. Consultar únicamente si la página no está en sesión
-    # ---------------------------------------------------------
-
-    if (
-        clave_pagina not in paginas
-        or st.session_state["radar_total_resultados"] is None
-    ):
-
-        incluir_total = (
-            st.session_state["radar_total_resultados"] is None
+        escaneo_vigente = (
+            st.session_state["radar_escaneo_identificadas_completo"]
+            and st.session_state["radar_identificadas_version"] == version_actual
+            and st.session_state["radar_identificadas_filtros"] == clave_filtros
         )
 
-        with st.spinner("Consultando oportunidades en SECOP II..."):
+        if st.button(
+            "Analizar oportunidades",
+            type="primary",
+            key="btn_escanear_identificadas",
+        ):
+            with st.spinner(
+                "Analizando oportunidades de SECOP II contra los perfiles empresariales..."
+            ):
+                escaneo = _escanear_oportunidades_identificadas(
+                    filtros_escaneo
+                )
 
-            resultado = consultar_oportunidades(
-                limite=tamano_pagina,
-                offset=offset,
-                orden=orden,
-                direccion=direccion,
-                filtros=filtros_aplicados,
-                incluir_total=incluir_total,
-            )
+            if escaneo.get("exito"):
+                st.session_state["radar_oportunidades_identificadas"] = (
+                    escaneo["resultados"]
+                )
+                st.session_state["radar_identificadas_version"] = version_actual
+                st.session_state["radar_identificadas_filtros"] = clave_filtros
+                st.session_state["radar_escaneo_identificadas_completo"] = True
+                st.session_state["radar_identificadas_pagina"] = 0
+                st.session_state["radar_identificadas_total_escaneado"] = (
+                    escaneo["total_escaneado"]
+                )
+                st.session_state["radar_identificadas_total_general"] = (
+                    escaneo.get("total_general")
+                )
+                escaneo_vigente = True
+            else:
+                st.error(
+                    f"No fue posible completar el análisis: {escaneo.get('error')}"
+                )
 
-        if not resultado["exito"]:
-            st.error(
-                f"No fue posible consultar SECOP II: {resultado['error']}"
+        if not escaneo_vigente:
+            st.info(
+                "Pulsa «Analizar oportunidades» para recorrer SECOP II "
+                "y encontrar procesos relacionados con tus perfiles empresariales."
             )
             return
 
-        if resultado.get("total_general") is not None:
-            st.session_state["radar_total_resultados"] = int(
-                resultado["total_general"]
-            )
-
-        paginas[clave_pagina] = resultado
-        st.session_state["radar_paginas"] = paginas
-
-        if st.session_state["radar_total_resultados"] is None:
-            total_guardado = paginas[clave_pagina].get("total_general")
-
-            if total_guardado is not None:
-                st.session_state["radar_total_resultados"] = int(
-                    total_guardado
-                )
-
-    resultado = paginas[clave_pagina]
-    registros = resultado["registros"]
-    hay_mas = resultado.get("hay_mas", False)
-
-    # ---------------------------------------------------------
-    # 5. Preparar tabla con campos normalizados y originales
-    # ---------------------------------------------------------
-
-    df = pd.DataFrame(registros)
-
-    if df.empty:
-        st.subheader("Oportunidades detectadas")
-
-        total_general = st.session_state["radar_total_resultados"]
-
-        if total_general is not None:
-            st.caption(f"{total_general:,} oportunidades encontradas".replace(",", "."))
-
-        st.info(
-            "No se encontraron oportunidades en esta página. "
-            "Prueba modificando los criterios de búsqueda."
+        st.caption(
+            f"Procesos analizados: "
+            f"{st.session_state.get('radar_identificadas_total_escaneado', 0):,}"
+            .replace(",", ".")
         )
-        return
-
-    df_normalizados = df.drop(
-        columns=["datos_originales"],
-        errors="ignore",
-    ).copy()
-
-    df_originales = pd.json_normalize(
-        df["datos_originales"].tolist()
-    )
-
-    df_tabla = pd.concat(
-        [df_normalizados, df_originales],
-        axis=1,
-    )
-
-    # Evitar nombres duplicados y conservar primero los campos normalizados.
-    df_tabla = df_tabla.loc[
-        :, ~df_tabla.columns.duplicated()
-    ].copy()
-
-    # Conversión de valores complejos para visualización.
-    for columna in df_tabla.columns:
-        df_tabla[columna] = df_tabla[columna].map(
-            lambda valor: json.dumps(
-                valor,
-                ensure_ascii=False,
-            )
-            if isinstance(valor, (dict, list))
-            else valor
-        )
-
-    if "presupuesto" in df_tabla.columns:
-        df_tabla["presupuesto"] = pd.to_numeric(
-            df_tabla["presupuesto"],
-            errors="coerce",
-        )
-
     
     # ---------------------------------------------------------
-    # 6. Tabla principal: vista ejecutiva de oportunidades
+    # 4. Recuperar configuración y consultar página si no está en sesión
     # ---------------------------------------------------------
+    filtros_aplicados = st.session_state["radar_filtros_aplicados"]
 
-    total_general = st.session_state.get("radar_total_resultados")
+    if vista_radar == "Todas las oportunidades":
+        tamano_pagina = st.session_state["radar_tamano_pagina"]
+        pagina_actual = st.session_state["radar_pagina_actual"]
+        orden = st.session_state["radar_orden"]
+        direccion = st.session_state["radar_direccion"]
+        offset = pagina_actual * tamano_pagina
 
-    col_titulo, col_total = st.columns([4, 1], vertical_alignment="center")
+        clave_pagina = (
+            pagina_actual,
+            tamano_pagina,
+            orden,
+            direccion,
+            tuple(sorted(filtros_aplicados.items())),
+        )
+
+        paginas = st.session_state["radar_paginas"]
+
+        if (
+            clave_pagina not in paginas
+            or st.session_state["radar_total_resultados"] is None
+        ):
+            incluir_total = (
+                st.session_state["radar_total_resultados"] is None
+            )
+
+            with st.spinner("Consultando oportunidades en SECOP II..."):
+                resultado = consultar_oportunidades(
+                    limite=tamano_pagina,
+                    offset=offset,
+                    orden=orden,
+                    direccion=direccion,
+                    filtros=filtros_aplicados,
+                    incluir_total=incluir_total,
+                )
+
+            if not resultado["exito"]:
+                st.error(
+                    f"No fue posible consultar SECOP II: {resultado['error']}"
+                )
+                return
+
+            if resultado.get("total_general") is not None:
+                st.session_state["radar_total_resultados"] = int(
+                    resultado["total_general"]
+                )
+
+            paginas[clave_pagina] = resultado
+            st.session_state["radar_paginas"] = paginas
+
+            if st.session_state["radar_total_resultados"] is None:
+                total_guardado = paginas[clave_pagina].get("total_general")
+                if total_guardado is not None:
+                    st.session_state["radar_total_resultados"] = int(
+                        total_guardado
+                    )
+
+        resultado = paginas[clave_pagina]
+        registros = resultado["registros"]
+        hay_mas = resultado.get("hay_mas", False)
+
+    else:
+        resultado = None
+        registros = []
+        hay_mas = False
+
+    pagina_identificadas = []
+
+    if vista_radar == "Oportunidades identificadas":
+        todas_identificadas = st.session_state[
+            "radar_oportunidades_identificadas"
+        ]
+        
+        todas_identificadas = _ordenar_identificadas(
+            todas_identificadas,
+            st.session_state["radar_identificadas_orden"],
+            st.session_state["radar_identificadas_direccion"],
+        )
+
+        total_identificadas = len(todas_identificadas)
+
+        tamano_pagina = st.session_state[
+            "radar_identificadas_tamano_pagina"
+        ]
+        pagina_actual = st.session_state[
+            "radar_identificadas_pagina"
+        ]
+
+        inicio_indice = pagina_actual * tamano_pagina
+        fin_indice = inicio_indice + tamano_pagina
+
+        pagina_identificadas = todas_identificadas[
+            inicio_indice:fin_indice
+        ]
+
+        registros = [
+            item["registro"]
+            for item in pagina_identificadas
+        ]
+
+        hay_mas = fin_indice < total_identificadas
+        total_general = total_identificadas
+
+    else:
+        tamano_pagina = st.session_state["radar_tamano_pagina"]
+        pagina_actual = st.session_state["radar_pagina_actual"]
+    
+    # ---------------------------------------------------------
+    # 5. Preparar oportunidades para presentación vertical
+    # ---------------------------------------------------------
+    if not registros:
+        if vista_radar == "Oportunidades identificadas":
+            total_escaneado = st.session_state.get(
+                "radar_identificadas_total_escaneado", 0
+            )
+
+            st.markdown("#### Oportunidades identificadas")
+            st.info(
+                "No se encontraron coincidencias con los perfiles "
+                f"empresariales en los {total_escaneado:,} procesos analizados."
+                .replace(",", ".")
+            )
+        else:
+            st.markdown("#### Oportunidades detectadas")
+            st.info(
+                "No se encontraron oportunidades en esta página. "
+                "Prueba modificando los criterios de búsqueda."
+            )
+
+        return
+
+    # ---------------------------------------------------------
+    # 6. Listado vertical: fichas ejecutivas de oportunidades
+    # ---------------------------------------------------------
+    if vista_radar == "Todas las oportunidades":
+        total_general = st.session_state.get("radar_total_resultados")
+
+    col_titulo, col_total = st.columns(
+        [4, 1],
+        vertical_alignment="center",
+    )
 
     with col_titulo:
-        st.subheader("Oportunidades detectadas")
+        st.markdown(
+            "#### Oportunidades identificadas"
+            if vista_radar == "Oportunidades identificadas"
+            else "#### Oportunidades detectadas"
+        )
 
     with col_total:
         if total_general is not None:
-            st.caption(
-                f"**{total_general:,} registros**".replace(",", ".")
+            st.markdown(
+                f"<div style='text-align:right;'>"
+                f"<span class='radar-pill-id'>"
+                f"{total_general:,} registros"
+                f"</span></div>".replace(",", "."),
+                unsafe_allow_html=True,
             )
 
     st.caption(
-        "Selecciona una fila para consultar el detalle completo "
-        "del proceso en SECOP II."
+        "Selecciona una oportunidad para consultar sus condiciones "
+        "y la información completa del proceso."
     )
 
-    columnas_visibles = [
-        "numero_proceso",
-        "entidad",
-        "objeto",
-        "presupuesto",
-        "fecha_limite",
-        "modalidad",
-        "fase",
-        "ciudad",
-    ]
-
-    # Eliminar duplicados antes de seleccionar las columnas visibles.
-    df_vista = df_tabla.loc[
-        :, ~df_tabla.columns.duplicated()
-    ].copy()
-
-    columnas_disponibles = [
-        columna
-        for columna in columnas_visibles
-        if columna in df_vista.columns
-    ]
-
-    df_vista = df_vista.loc[:, columnas_disponibles].copy()
-
-    df_vista = df_tabla[columnas_disponibles].copy()
-
-    clave_tabla = (
-        f"radar_tabla_{st.session_state['radar_version']}_"
-        f"{pagina_actual}_{tamano_pagina}"
+    # ---------------------------------------------------------
+    # 7. Tarjetas individuales y apertura del modal
+    # ---------------------------------------------------------
+    contexto_matching = (
+        crear_contexto_matching()
+        if vista_radar == "Todas las oportunidades"
+        else None
     )
 
-    evento_tabla = st.dataframe(
-        df_vista,
-        use_container_width=True,
-        hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        key=clave_tabla,
-        column_config={
-            "numero_proceso": st.column_config.TextColumn(
-                "Número de proceso",
-                width="large",
-            ),
-            "entidad": st.column_config.TextColumn(
-                "Entidad contratante",
-                width="large",
-            ),
-            "objeto": st.column_config.TextColumn(
-                "Objeto contractual",
-                width="large",
-            ),
-            "presupuesto": st.column_config.NumberColumn(
-                "Presupuesto oficial",
-                format="$ %,.0f",
-                width="medium",
-            ),
-            "fecha_limite": st.column_config.TextColumn(
-                "Fecha límite",
-                width="medium",
-            ),
-            "modalidad": st.column_config.TextColumn(
-                "Modalidad",
-                width="medium",
-            ),
-            "fase": st.column_config.TextColumn(
-                "Fase",
-                width="medium",
-            ),
-            "ciudad": st.column_config.TextColumn(
-                "Municipio",
-                width="medium",
-            ),
-        },
-    )
+    for indice, registro in enumerate(registros):
 
+        datos = registro.get("datos_originales") or {}
 
-    # ---------------------------------------------------------
-    # 7. Abrir detalle del proceso seleccionado
-    # ---------------------------------------------------------
+        if vista_radar == "Oportunidades identificadas":
+            resultado_matching = pagina_identificadas[indice]["matching"]
 
-    filas_seleccionadas = (
-        evento_tabla.selection.rows if evento_tabla else []
-    )
+        else:
+            # Evaluación contra los perfiles empresariales configurados.
+            proceso_para_matching = dict(datos)
+            proceso_para_matching.update(registro)
 
-    if filas_seleccionadas:
-        indice = filas_seleccionadas[0]
+            resultado_matching = evaluar_proceso(
+                proceso_para_matching,
+                contexto=contexto_matching,
+            )
 
-        if 0 <= indice < len(registros):
-            mostrar_modal_oportunidad_radar(registros[indice])
+        numero = (
+            registro.get("numero_proceso")
+            or datos.get("id_del_proceso")
+            or f"Proceso {indice + 1}"
+        )
 
-    # ---------------------------------------------------------
-    # 8. Paginador compacto
-    # ---------------------------------------------------------
+        entidad = (
+            registro.get("entidad")
+            or datos.get("entidad")
+            or "Entidad no informada"
+        )
 
+        objeto = (
+            registro.get("objeto")
+            or datos.get("descripci_n_del_procedimiento")
+            or datos.get("nombre_del_procedimiento")
+            or "Objeto contractual no informado"
+        )
+
+        presupuesto = registro.get("presupuesto")
+        try:
+            presupuesto_txt = (
+                f"$ {float(presupuesto):,.0f}".replace(",", ".")
+            )
+        except (ValueError, TypeError):
+            presupuesto_txt = "No informado"
+
+        fecha_limite = valor_visible_secop(
+            "fecha_de_recepcion_de",
+            registro.get("fecha_limite")
+            or datos.get("fecha_de_recepcion_de"),
+        )
+
+        municipio = (
+            registro.get("ciudad")
+            or datos.get("ciudad_entidad")
+            or ""
+        )
+
+        departamento = (
+            registro.get("departamento")
+            or datos.get("departamento_entidad")
+            or ""
+        )
+
+        if municipio.strip().lower() in ("no definido", "no informada", "none", ""):
+            municipio_visible = "Municipio no especificado"
+        else:
+            municipio_visible = municipio
+
+        ubicacion = " · ".join(
+            valor for valor in [municipio_visible, departamento] if valor
+        ) or "Ubicación no informada"
+
+        modalidad = (
+            registro.get("modalidad")
+            or datos.get("modalidad_de_contratacion")
+            or "No informada"
+        )
+
+        fase = (
+            registro.get("fase")
+            or datos.get("fase")
+            or "No informada"
+        )
+
+        # Ficha visual
+        with st.container(border=True):
+
+            col_identificacion, col_presupuesto = st.columns(
+                [3.5, 1.2],
+                vertical_alignment="center",
+            )
+
+            with col_identificacion:
+                st.markdown(
+                    f"<span class='radar-pill-id'>{numero}</span>",
+                    unsafe_allow_html=True,
+                )
+                st.caption(entidad)
+
+            with col_presupuesto:
+                st.caption("Presupuesto oficial")
+                st.markdown(f"**{presupuesto_txt}**")
+
+            st.markdown(f"**{objeto}**")
+            
+            # Coincidencias empresariales
+            if resultado_matching["coincide"]:
+
+                for perfil in resultado_matching["perfiles_coincidentes"]:
+
+                    nivel = perfil["nivel"].replace("_", " ").title()
+
+                    st.markdown(
+                        f"**{perfil['perfil_nombre']}** "
+                        f"· Afinidad {nivel} "
+                        f"· {perfil['puntuacion']}/100"
+                    )
+
+                    for linea in perfil["lineas_coincidentes"]:
+
+                        st.caption(
+                            f"Línea: {linea['linea_nombre']} "
+                            f"({linea['puntuacion']}/100)"
+                        )
+
+                        for evidencia in linea.get(
+                            "coincidencias_unspsc", []
+                        ):
+                            st.caption(
+                                f"UNSPSC {evidencia['codigo_secop']} "
+                                f"· {evidencia['nombre_asociado']} "
+                                f"· Coincidencia por "
+                                f"{evidencia['tipo_coincidencia']}"
+                            )
+
+                        if linea.get("motivo_revision"):
+                            st.warning(
+                                linea["motivo_revision"]
+                            )
+
+            else:
+                st.caption(
+                    "Sin coincidencias con los perfiles empresariales configurados"
+                )
+
+            col_ubicacion, col_fecha, col_modalidad = st.columns(
+                [1.5, 1.3, 1.5],
+                vertical_alignment="center",
+            )
+
+            with col_ubicacion:
+                st.caption("Ubicación")
+                st.write(ubicacion)
+
+            with col_fecha:
+                st.caption("Fecha límite")
+                st.write(fecha_limite)
+
+            with col_modalidad:
+                st.caption("Modalidad · Fase")
+                st.write(f"{modalidad} · {fase}")
+
+            col_espacio, col_detalle = st.columns([4, 1.5])
+
+            with col_detalle:
+                abrir_detalle = st.button(
+                    "Ver detalle →",
+                    use_container_width=True,
+                    key=f"radar_detalle_{st.session_state['radar_version']}_{indice}_{numero}",
+                )
+
+            if abrir_detalle:
+                mostrar_modal_oportunidad_radar(registro)
+
+    # ---------------------------------------------------------   
+    # 8. Paginador y controles de presentación
+    # ---------------------------------------------------------  
     st.divider()
 
     inicio = (pagina_actual * tamano_pagina) + 1 if registros else 0
     fin = (pagina_actual * tamano_pagina) + len(registros)
 
-    col_ant, col_estado, col_sig, col_filas, col_orden, col_direccion = st.columns(
-        [1, 1.8, 1, 1.1, 2, 1.5],
-        vertical_alignment="center"
+    etiquetas_orden = {
+        "fecha_limite": "Fecha límite",
+        "fecha_publicacion": "Fecha de publicación",
+        "presupuesto": "Presupuesto",
+        "entidad": "Entidad",
+        "departamento": "Departamento",
+        "municipio": "Municipio",
+        "modalidad": "Modalidad",
+        "fase": "Fase",
+    }
+
+    clave_pagina_activa = (
+        "radar_identificadas_pagina"
+        if vista_radar == "Oportunidades identificadas"
+        else "radar_pagina_actual"
     )
+
+    clave_tamano_activo = (
+        "radar_identificadas_tamano_pagina"
+        if vista_radar == "Oportunidades identificadas"
+        else "radar_tamano_pagina"
+    )
+
+    if vista_radar == "Oportunidades identificadas":
+        col_ant, col_estado, col_sig, col_filas, col_orden, col_direccion = st.columns(
+            [1, 1.8, 1, 0.8, 1.5, 1.3],
+            vertical_alignment="center",
+        )
+    else:
+        col_ant, col_estado, col_sig, col_filas, col_orden, col_direccion = st.columns(
+            [1, 2.2, 1, 1, 1.7, 1.3],
+            vertical_alignment="center",
+        )
 
     with col_ant:
         if st.button(
             "‹ Anterior",
             disabled=pagina_actual == 0,
             use_container_width=True,
-            key="radar_anterior",
+            key=(
+                "radar_anterior_identificadas"
+                if vista_radar == "Oportunidades identificadas"
+                else "radar_anterior"
+            ),
         ):
-            st.session_state["radar_pagina_actual"] -= 1
+            st.session_state[clave_pagina_activa] -= 1
             st.rerun()
 
     with col_estado:
-        total_general = st.session_state["radar_total_resultados"]
-
         if total_general is not None:
             st.caption(
                 f"**Página {pagina_actual + 1}** · "
@@ -912,44 +1267,77 @@ def render_tab_radar_secop():
             "Siguiente ›",
             disabled=not hay_mas,
             use_container_width=True,
-            key="radar_siguiente",
+            key=(
+                "radar_siguiente_identificadas"
+                if vista_radar == "Oportunidades identificadas"
+                else "radar_siguiente"
+            ),
         ):
-            st.session_state["radar_pagina_actual"] += 1
+            st.session_state[clave_pagina_activa] += 1
             st.rerun()
 
     with col_filas:
         st.selectbox(
             "Filas",
             options=[10, 20, 30, 50],
-            key="radar_tamano_pagina",
+            key=clave_tamano_activo,
             label_visibility="collapsed",
-            on_change=_reiniciar_pagina_radar,
+            on_change=(
+                _reiniciar_pagina_identificadas
+                if vista_radar == "Oportunidades identificadas"
+                else _reiniciar_pagina_radar
+            ),
         )
 
-    with col_orden:
-        st.selectbox(
-            "Ordenar",
-            options=[
-                "fecha_publicacion",
-                "fecha_limite",
-                "presupuesto",
-            ],
-            format_func=lambda x: {
-                "fecha_publicacion": "Fecha de publicación",
+    if vista_radar == "Todas las oportunidades":
+        with col_orden:
+            st.selectbox(
+                "Ordenar",
+                options=list(etiquetas_orden.keys()),
+                format_func=lambda x: etiquetas_orden[x],
+                key="radar_orden",
+                label_visibility="collapsed",
+                on_change=_reiniciar_pagina_radar,
+            )
+
+        with col_direccion:
+            st.selectbox(
+                "Dirección",
+                options=["ASC", "DESC"],
+                format_func=lambda x: "Ascendente" if x == "ASC" else "Descendente",
+                key="radar_direccion",
+                label_visibility="collapsed",
+                on_change=_reiniciar_pagina_radar,
+            )
+    else:
+        with col_orden:
+            opciones_orden_identificadas = {
+                "relevancia": "Relevancia",
                 "fecha_limite": "Fecha límite",
+                "fecha_publicacion": "Fecha de publicación",
                 "presupuesto": "Presupuesto",
-            }[x],
-            key="radar_orden",
-            label_visibility="collapsed",
-            on_change=_reiniciar_pagina_radar,
-        )
+                "entidad": "Entidad",
+                "departamento": "Departamento",
+                "municipio": "Municipio",
+                "modalidad": "Modalidad",
+                "fase": "Fase",
+            }
 
-    with col_direccion:
-        st.selectbox(
-            "Dirección",
-            options=["DESC", "ASC"],
-            format_func=lambda x: "Descendente ↓" if x == "DESC" else "Ascendente ↑",
-            key="radar_direccion",
-            label_visibility="collapsed",
-            on_change=_reiniciar_pagina_radar,
-        )
+            st.selectbox(
+                "Ordenar",
+                options=list(opciones_orden_identificadas.keys()),
+                format_func=lambda x: opciones_orden_identificadas[x],
+                key="radar_identificadas_orden",
+                label_visibility="collapsed",
+                on_change=_reiniciar_pagina_identificadas,
+            )
+
+        with col_direccion:
+            st.selectbox(
+                "Dirección",
+                options=["ASC", "DESC"],
+                format_func=lambda x: "Ascendente" if x == "ASC" else "Descendente",
+                key="radar_identificadas_direccion",
+                label_visibility="collapsed",
+                on_change=_reiniciar_pagina_identificadas,
+            )
