@@ -343,6 +343,91 @@ def _inyectar_estilos_radar():
             margin: 8px 0 4px 2px;
             letter-spacing: 0.01em;
         }
+        .radar-match-box {
+            background: rgba(15, 23, 42, 0.55);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 8px;
+            padding: 8px 10px;
+            margin: 6px 0 10px 0;
+        }
+        .radar-match-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+        .radar-match-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 999px;
+            border: 1px solid transparent;
+        }
+        .radar-match-alta {
+            color: #4ade80;
+            background: rgba(34, 197, 94, 0.14);
+            border-color: rgba(34, 197, 94, 0.35);
+        }
+        .radar-match-media {
+            color: #38bdf8;
+            background: rgba(56, 189, 248, 0.14);
+            border-color: rgba(56, 189, 248, 0.35);
+        }
+        .radar-match-baja {
+            color: #cbd5e1;
+            background: rgba(148, 163, 184, 0.14);
+            border-color: rgba(148, 163, 184, 0.30);
+        }
+        .radar-match-revision {
+            color: #fbbf24;
+            background: rgba(251, 191, 36, 0.14);
+            border-color: rgba(251, 191, 36, 0.35);
+        }
+        .radar-chip {
+            display: inline-block;
+            font-size: 0.74rem;
+            color: #e2e8f0;
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 5px;
+            padding: 1px 7px;
+            margin: 2px 4px 2px 0;
+        }
+        .radar-chip-unspsc {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: #7dd3fc;
+            background: rgba(14, 116, 144, 0.22);
+            border-color: rgba(56, 189, 248, 0.30);
+        }
+        .radar-match-compact {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            border-radius: 7px;
+            padding: 5px 9px;
+            margin-bottom: 6px;
+            font-size: 0.78rem;
+        }
+        .radar-match-line {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-top: 3px;
+        }
+        .radar-card-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            font-size: 0.77rem;
+            color: #cbd5e1;
+            margin-bottom: 4px;
+        }
+        .radar-card-meta span strong {
+            color: #94a3b8;
+            font-weight: 600;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -1109,85 +1194,101 @@ def render_tab_radar_secop():
 
         # Ficha visual
         with st.container(border=True):
-
             col_identificacion, col_presupuesto = st.columns(
-                [3.5, 1.2],
+                [3.8, 1.4],
                 vertical_alignment="center",
             )
 
             with col_identificacion:
                 st.markdown(
-                    f"<span class='radar-pill-id'>{numero}</span>",
+                    f"<div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>"
+                    f"<span class='radar-pill-id'>{numero}</span>"
+                    f"<span style='font-size:0.84rem;font-weight:600;color:#cbd5e1;'>{entidad}</span>"
+                    f"</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption(entidad)
 
             with col_presupuesto:
-                st.caption("Presupuesto oficial")
-                st.markdown(f"**{presupuesto_txt}**")
-
-            st.markdown(f"**{objeto}**")
-            
-            # Coincidencias empresariales
-            if resultado_matching["coincide"]:
-
-                for perfil in resultado_matching["perfiles_coincidentes"]:
-
-                    nivel = perfil["nivel"].replace("_", " ").title()
-
-                    st.markdown(
-                        f"**{perfil['perfil_nombre']}** "
-                        f"· Afinidad {nivel} "
-                        f"· {perfil['puntuacion']}/100"
-                    )
-
-                    for linea in perfil["lineas_coincidentes"]:
-
-                        st.caption(
-                            f"Línea: {linea['linea_nombre']} "
-                            f"({linea['puntuacion']}/100)"
-                        )
-
-                        for evidencia in linea.get(
-                            "coincidencias_unspsc", []
-                        ):
-                            st.caption(
-                                f"UNSPSC {evidencia['codigo_secop']} "
-                                f"· {evidencia['nombre_asociado']} "
-                                f"· Coincidencia por "
-                                f"{evidencia['tipo_coincidencia']}"
-                            )
-
-                        if linea.get("motivo_revision"):
-                            st.warning(
-                                linea["motivo_revision"]
-                            )
-
-            else:
-                st.caption(
-                    "Sin coincidencias con los perfiles empresariales configurados"
+                st.markdown(
+                    f"<div style='text-align:right;line-height:1.15;'>"
+                    f"<div style='font-size:0.70rem;color:#94a3b8;'>Presupuesto oficial</div>"
+                    f"<div style='font-size:0.95rem;font-weight:700;color:#f8fafc;'>{presupuesto_txt}</div>"
+                    f"</div>",
+                    unsafe_allow_html=True,
                 )
 
-            col_ubicacion, col_fecha, col_modalidad = st.columns(
-                [1.5, 1.3, 1.5],
-                vertical_alignment="center",
+            st.markdown(
+                f"<div style='font-size:0.90rem;color:#f1f5f9;line-height:1.35;margin:4px 0 6px 0;'>"
+                f"{objeto}</div>",
+                unsafe_allow_html=True,
             )
 
-            with col_ubicacion:
-                st.caption("Ubicación")
-                st.write(ubicacion)
+            motivos_revision = []
 
-            with col_fecha:
-                st.caption("Fecha límite")
-                st.write(fecha_limite)
+            if resultado_matching["coincide"]:
+                clases_nivel = {
+                    "alta": "radar-match-alta",
+                    "media": "radar-match-media",
+                    "baja": "radar-match-baja",
+                    "revision_manual": "radar-match-revision",
+                }
+                partes_perfiles = []
 
-            with col_modalidad:
-                st.caption("Modalidad · Fase")
-                st.write(f"{modalidad} · {fase}")
+                for perfil in resultado_matching["perfiles_coincidentes"]:
+                    nivel_raw = perfil.get("nivel", "baja")
+                    nivel = nivel_raw.replace("_", " ").title()
+                    clase_badge = clases_nivel.get(nivel_raw, "radar-match-baja")
+                    puntuacion_perfil = perfil.get("puntuacion", 0)
 
-            col_espacio, col_detalle, col_incorporar = st.columns(
-                [2.5, 1.5, 2.2]
+                    lineas_html = []
+                    for linea in perfil.get("lineas_coincidentes", []):
+                        chips = [
+                            f"<span class='radar-chip'>{t}</span>"
+                            for t in linea.get("coincidencias", [])
+                        ] + [
+                            f"<span class='radar-chip radar-chip-unspsc'>UNSPSC {ev['codigo_secop']}</span>"
+                            for ev in linea.get("coincidencias_unspsc", [])
+                        ]
+                        lineas_html.append(
+                            f"<div class='radar-match-line'>"
+                            f"<span style='color:#e2e8f0;font-weight:600;'>{linea['linea_nombre']} ({linea['puntuacion']}/100)</span>"
+                            f"{''.join(chips)}"
+                            f"</div>"
+                        )
+                        if linea.get("motivo_revision"):
+                            motivos_revision.append(linea["motivo_revision"])
+
+                    partes_perfiles.append(
+                        f"<div class='radar-match-compact'>"
+                        f"<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;'>"
+                        f"<span style='font-weight:700;color:#f8fafc;'>🏢 {perfil['perfil_nombre']}</span>"
+                        f"<span class='radar-match-badge {clase_badge}'>Afinidad {nivel} · {puntuacion_perfil}/100</span>"
+                        f"</div>"
+                        f"{''.join(lineas_html)}"
+                        f"</div>"
+                    )
+
+                st.markdown("".join(partes_perfiles), unsafe_allow_html=True)
+            else:
+                st.markdown(
+                    "<div style='font-size:0.75rem;color:#94a3b8;margin-bottom:4px;'>"
+                    "Sin coincidencias con los perfiles empresariales configurados</div>",
+                    unsafe_allow_html=True,
+                )
+
+            for motivo in motivos_revision:
+                st.warning(motivo)
+
+            st.markdown(
+                f"<div class='radar-card-meta'>"
+                f"<span><strong>Ubicación:</strong> {ubicacion}</span>"
+                f"<span><strong>Fecha límite:</strong> {fecha_limite}</span>"
+                f"<span><strong>Modalidad · Fase:</strong> {modalidad} · {fase}</span>"
+                f"</div>",
+                unsafe_allow_html=True,
             )
+
+            _, col_detalle, col_incorporar = st.columns([4.4, 1.2, 1.5])
 
             with col_detalle:
                 abrir_detalle = st.button(
